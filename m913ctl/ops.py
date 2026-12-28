@@ -483,9 +483,23 @@ def coalesce_buttons(m, todo):
     return out
 
 
+def reserved_macro_slots(m, settings):
+    """Macro slots used by buttons the config leaves alone: apply must not
+    overwrite them, or those buttons would silently play another macro."""
+    managed = set(settings.get("buttons", {}))
+    mat = m.read(P.ADDR_BUTTONS, 4 * P.N_BUTTONS)
+    used = set()
+    for i, b in enumerate(P.BUTTONS):
+        rec = mat[4 * i:4 * i + 4]
+        if b not in managed and M._ok(rec) and rec[0] == 0x06 and rec[1] < P.N_MACROS:
+            used.add(rec[1])
+    return used
+
+
 def plan(m, settings, sensor):
     """Settings -> [(Write, current bytes)] that actually need writing."""
-    return coalesce_buttons(m, diff(m, M.encode(settings, sensor)))
+    writes = M.encode(settings, sensor, reserved_macro_slots(m, settings))
+    return coalesce_buttons(m, diff(m, writes))
 
 
 def write_and_verify(m, writes):

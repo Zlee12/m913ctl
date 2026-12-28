@@ -153,6 +153,41 @@ class Apply(Flow):
             self.assertClean(hw)
 
 
+class MacroSlots(Flow):
+    def test_unmanaged_buttons_keep_their_macros(self):
+        hw = FakeM913()
+        with fake_mouse(hw):
+            rc, _, err = run("apply", "--yes", "--no-backup", self.cfg(
+                '[buttons]\nbutton_10 = "macro:keep"\n[macros.keep]\nevents = ["type ok"]'))
+            self.assertEqual(rc, 0, err)
+            slot0 = bytes(hw.mem[0x300:0x480])
+            # a config that doesn't mention button_10 must not reuse its slot
+            rc, _, err = run("apply", "--yes", "--no-backup", self.cfg(
+                '[buttons]\nbutton_8 = "macro:new"\n[macros.new]\nevents = ["tap b"]'))
+            self.assertEqual(rc, 0, err)
+            rc, out, _ = run("dump")
+        self.assertEqual(bytes(hw.mem[0x300:0x480]), slot0)
+        dumped = tomllib.loads(out)
+        b10, b8 = dumped["buttons"]["button_10"], dumped["buttons"]["button_8"]
+        self.assertNotEqual(b10, b8)
+        self.assertEqual(dumped["macros"][b8.split(":")[1]]["events"], ["down b", "up b"])
+        self.assertClean(hw)
+
+    def test_not_enough_free_slots(self):
+        mem = factory_memory()
+        for i in range(12):   # the first 12 records -> slots 0..11; "left" (7) is managed
+            mem[0x60 + 4 * i:0x64 + 4 * i] = fld(6, i, 1)
+        hw = FakeM913(mem=mem)
+        # 11 slots reserved, 5 free, 6 macros
+        macros = "".join(f'\n[macros.m{i}]\nevents = ["tap a"]' for i in range(6))
+        with fake_mouse(hw):
+            rc, _, err = run("apply", "--yes", "--no-backup",
+                             self.cfg('[buttons]\nleft = "left"' + macros))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("free slots", err)
+        self.assertEqual(hw.writes(), [])
+
+
 class Interrupted(Flow):
     def test_unplugged_at_every_write_then_restored(self):
         """Pull the cable after each possible number of writes: the backup made

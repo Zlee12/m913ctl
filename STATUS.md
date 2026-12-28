@@ -69,7 +69,7 @@ backup; medium = wrong result; low = crash or annoyance.
 | 15 | The sdist carried `tests/test_*.py` without `fakehid`, `ptyshot` or the fixtures, so its tests couldn't run | packaging | low | fixed 0.5.0 |
 | 16 | GUI test `test_backup_restore_roundtrip` depended on timing (failed on the first run here); `test_sudo_note` only passed as root | tests | low | fixed 0.5.0 |
 | 17 | Non-ASCII digits counted as typeable digits in `type` | `keys.type_text` | low | fixed 0.5.0 |
-| 18 | `apply` gives macros slots 0, 1, 2… in config order, even when a button the config doesn't manage uses one of those slots; that button's macro is silently replaced | `model.encode` | medium | open, fix on branch `owner/macro-slots` |
+| 18 | `apply` gives macros slots 0, 1, 2… in config order, even when a button the config doesn't manage uses one of those slots; that button's macro is silently replaced | `model.encode` | medium | fixed on this branch (`owner/macro-slots`), waiting for a hardware check |
 | 19 | Trailing spaces after `type` are dropped (documented; `tap space` works) | `model.parse_macro` | low | open (by design for now) |
 | 20 | A manual backup saves the used part of each macro slot only (header + events), not unused tails; restore puts back every byte the mouse uses | `ops.full_backup` | low | open (documented) |
 | 21 | The mouse's answer checksum is not checked (0.4.0 design); checking it needs captures from the cable and the dongle first | `protocol.parse_response` | low | open (needs hardware) |

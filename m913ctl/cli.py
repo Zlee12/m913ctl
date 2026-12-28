@@ -156,11 +156,14 @@ def cmd_apply(args):
     s, commands = load_config(args.config)
     dev, sensor = pick(args)
     try:
-        writes = M.encode(s, sensor)
+        M.encode(s, sensor)  # config errors before touching the mouse
     except M.ConfigError as e:
         die(f"{args.config}: {e}")
     with open_mouse(args, dev) as m:
-        todo = O.coalesce_buttons(m, O.diff(m, writes))
+        try:
+            todo = O.plan(m, s, sensor)
+        except M.ConfigError as e:
+            die(f"{args.config}: {e}")
         if not todo:
             print("the mouse already matches the config; nothing to write")
         else:
