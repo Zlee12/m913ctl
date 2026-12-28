@@ -41,6 +41,16 @@ order mouse_m908 uses).
   was read as Pango markup, so it could show a clickable link.
 - A backup or config nested thousands of levels deep is refused with a normal
   error instead of a Python traceback (RecursionError).
+- The TUI and the GTK window refuse a config whose sections have the wrong type
+  (`macros = 5`, `button_1 = 5`, `led = "x"`, …) at start, with a message like
+  `m913ctl check` gives, instead of a Python traceback.
+- Control characters (C0, C1, DEL) from a config or a backup are shown escaped
+  (`\x1b`) in error messages, the TUI and the GTK window, so a file from someone
+  else can't send terminal escape sequences or fake a line of output.
+- The TUI no longer crashes on a `#ff8800` style colour, "Read mouse" no longer
+  fails on a `[commands]` key that isn't a button, and the GTK window opens a
+  config with a report rate the mouse can't do (the banner says why).
+- Development tools: setuptools 84.2.1 (CVE-2026-59890, GHSA-xmj3-9gf7-h52w).
 - Configs are saved atomically; a symlinked config stays a symlink.
 - Stricter config checks: booleans aren't numbers, DPI values neither sensor
   can do are caught by `check`, `fire:N` without a speed and duplicate combo

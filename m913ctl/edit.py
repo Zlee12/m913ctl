@@ -2,7 +2,9 @@
 
 from . import model as M
 from . import ops as O
+from . import protocol as P
 from . import scripts as S
+from .safetext import safe_text
 
 # physical-ish order for the list
 BUTTON_ORDER = ["left", "right", "middle", "fire"] + [f"button_{i}" for i in range(1, 13)]
@@ -55,6 +57,84 @@ def set_button(raw, b, kind, value):
             del raw[t]
 
 
+def _number(v):
+    return isinstance(v, (int, float))
+
+
+def _dpi_entry(x):
+    return isinstance(x, int) or (isinstance(x, list) and len(x) == 2
+                                  and all(isinstance(i, int) for i in x))
+
+
+def shape_error(raw):
+    """Why the TUI and the GTK window can't show this config, or None.
+
+    They draw each section as the type the config format gives it ([buttons] a
+    table of strings, a macro's events a list of strings, ...). A file with a
+    section or entry of another type (`macros = 5`, `button_1 = 5`, `led = "x"`)
+    is refused when they start, as the command line refuses it, instead of
+    ending in a traceback. Values of the right type that the mouse can't take
+    are left to check(): the editors show those and let you fix them."""
+    if not isinstance(raw, dict):
+        return "a config is a TOML table"
+    for key in ("buttons", "commands", "scripts"):
+        t = raw.get(key)
+        if t is None:
+            continue
+        if not isinstance(t, dict):
+            return f"[{key}] must be a table"
+        for k, v in t.items():
+            if not isinstance(v, str):
+                return f"{key}.{safe_text(k)} must be a " + (
+                    "string" if key == "buttons" else "non-empty command string")
+    macros = raw.get("macros")
+    if macros is not None:
+        if not isinstance(macros, dict):
+            return "[macros.<name>] tables expected"
+        for name, spec in macros.items():
+            where = f"macros.{safe_text(name)}"
+            if not isinstance(spec, dict):
+                return f"{where} must be a table"
+            ev = spec.get("events", [])
+            if not isinstance(ev, list) or not all(isinstance(e, str) for e in ev):
+                return f"{where}.events must be a list of strings"
+            if not isinstance(spec.get("repeat", 1), (int, str)):
+                return f'{where}.repeat must be 1-253, "hold" or "until_key"'
+            if not _number(spec.get("delay", 20)):
+                return f"{where}.delay must be {P.MACRO_MIN_DELAY}-65535 ms"
+    led = raw.get("led")
+    if led is not None:
+        if not isinstance(led, dict):
+            return "[led] takes mode, color, brightness, speed"
+        if not isinstance(led.get("mode", ""), str):
+            return f"led.mode must be one of {list(P.LED_MODES)}"
+        if not isinstance(led.get("color", ""), str):
+            return 'led.color: colours are hex strings like "ff8800"'
+        for k in ("brightness", "speed"):
+            if not isinstance(led.get(k, 1), int):
+                return f"led.{k} is 1-10"
+    dpi = raw.get("dpi")
+    if dpi is not None:
+        if not isinstance(dpi, dict):
+            return "[dpi] takes levels = [...] and optional colors = [...]"
+        levels = dpi.get("levels", [])
+        if not isinstance(levels, list) or not all(_dpi_entry(x) for x in levels):
+            return "dpi.levels entries are 1600 or [1600, 800] (x, y)"
+        colors = dpi.get("colors", [])
+        if not isinstance(colors, list) or not all(isinstance(c, str) for c in colors):
+            return 'dpi.colors: colours are hex strings like "ff8800"'
+    if "report_rate" in raw and not isinstance(raw["report_rate"], int):
+        return f"report_rate must be one of {sorted(P.RATES)}"
+    return None
+
+
+def refusal(path, raw):
+    """The line the TUI and the GTK window stop with for a config they can't
+    show (shape_error), else None. It names the file, as the command line does."""
+    err = shape_error(raw)
+    return f"{safe_text(path)}: {err}" if err else None
+
+
 def check(raw, sensor):
     """None if the config is fine, else the error text."""
     try:
@@ -99,7 +179,7 @@ def merge_from_mouse(raw, cfg):
     new = {k: v for k, v in cfg.items()}
     cmds = {}
     for b, cmd in raw.get("commands", {}).items():
-        if new.get("buttons", {}).get(b) == f"macro:{S.macro_name(b)}":
+        if b in S.COMMAND_BUTTONS and new.get("buttons", {}).get(b) == f"macro:{S.macro_name(b)}":
             cmds[b] = cmd
             del new["buttons"][b]
             new.get("macros", {}).pop(S.macro_name(b), None)

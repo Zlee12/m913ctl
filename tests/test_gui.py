@@ -209,6 +209,66 @@ class Window(unittest.TestCase):
         self.assertIn("PMW3325", shown[0][1])
         self.assertEqual(len(self.hw.writes()), n)
 
+    def rows(self):
+        out = []
+
+        def walk(wd):
+            if isinstance(wd, Adw.ActionRow):
+                out.append((wd.get_title(), wd.get_subtitle() or ""))
+            c = wd.get_first_child()
+            while c:
+                walk(c)
+                c = c.get_next_sibling()
+        walk(self.w)
+        return out
+
+    def test_refuses_a_config_of_the_wrong_type(self):
+        # bug 26: these ended in a traceback while the window was built
+        import contextlib
+        import io
+        for text, want in [("macros = 5\n", "[macros.<name>] tables expected"),
+                           ("[buttons]\nbutton_1 = 5\n", "buttons.button_1 must be a string"),
+                           ('led = "x"\n', "[led] takes mode"),
+                           ("[macros.m]\nevents = 5\n", "macros.m.events must be a list"),
+                           ('report_rate = "x"\n', "report_rate must be one of")]:
+            with self.subTest(text=text):
+                self.cfg.write_text(text)
+                err = io.StringIO()
+                with mock.patch.object(gui.os, "geteuid", lambda: 1000), \
+                        mock.patch.object(gui.Adw, "Application", side_effect=AssertionError), \
+                        contextlib.redirect_stderr(err):
+                    self.assertEqual(gui.run(str(self.cfg)), 1)
+                self.assertTrue(err.getvalue().startswith(f"m913ctl: {self.cfg}: "), err.getvalue())
+                self.assertIn(want, err.getvalue())
+
+    def test_odd_values_open_with_the_banner(self):
+        # right types, values the mouse can't take: the window shows them and says why
+        self.w.raw["report_rate"] = 999                    # used to raise ValueError (rates.index)
+        self.w.raw["led"] = {"mode": "static", "color": "#FF8800"}
+        self.w.raw["buttons"]["button_99"] = "macro:nothing"   # an unknown button using a macro
+        self.w.raw.setdefault("macros", {})["nothing"] = {"events": ["tap a"]}
+        self.w.refresh()
+        spin()
+        self.assertTrue(self.w.banner.get_revealed())
+        self.assertIn("report_rate", self.w.banner.get_title())
+        self.assertIn(("Colour", "#ff8800"), self.rows())
+
+    def test_control_characters_are_shown_escaped(self):
+        # bug 27: an ESC sequence (or a C1 CSI, DEL, a newline) from a config file
+        esc = "\x1b[31m"
+        self.w.raw["buttons"]["button_1"] = f"{esc}red\x7f"
+        self.w.raw.setdefault("macros", {})["m\x9b2J"] = {"events": [f"type {esc}x", "tap a\nb"]}
+        self.w.refresh()
+        spin()
+        rows = self.rows()
+        text = "".join(t + s for t, s in rows)
+        self.assertFalse([c for c in text if ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f], rows)
+        self.assertIn(("Side button 1", "\\x1b[31mred\\x7f"), rows)
+        self.assertIn("m\\x9b2J", [t for t, _ in rows])
+        self.assertIn("type \\x1b[31mx · tap a\\nb", [s for _, s in rows])
+        self.assertIn("\\x", self.w.banner.get_title())       # check()'s error, escaped too
+        del self.w.raw["macros"]["m\x9b2J"]
+
     def test_refuses_root(self):
         with mock.patch.object(gui.os, "geteuid", lambda: 0):
             self.assertEqual(gui.run(str(self.cfg)), 1)

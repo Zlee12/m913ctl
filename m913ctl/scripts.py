@@ -14,6 +14,7 @@ with ordinary macros.
 from . import keys as K
 from . import protocol as P
 from .model import ConfigError
+from .safetext import safe_text
 
 # which buttons can hold a command
 COMMAND_BUTTONS = {f"button_{n}" for n in range(1, 13)}
@@ -64,28 +65,29 @@ def split(raw: dict):
     buttons, macros = dict(buttons), dict(macros)
     info = {}
     for b, cmd in cmds.items():
+        where = f"commands.{safe_text(b)}"   # a key from the file: no control characters out
         if b not in COMMAND_BUTTONS:
-            raise ConfigError(f"commands.{b}: only button_1 .. button_12 can hold a command")
+            raise ConfigError(f"{where}: only button_1 .. button_12 can hold a command")
         if not isinstance(cmd, str) or not cmd.strip():
-            raise ConfigError(f"commands.{b} must be a non-empty command string")
+            raise ConfigError(f"{where} must be a non-empty command string")
         if "\n" in cmd:
-            raise ConfigError(f"commands.{b}: a command is a single line")
+            raise ConfigError(f"{where}: a command is a single line")
         if b in buttons:
             raise ConfigError(f"{b} is in both [buttons] and [commands]; pick one")
         text = expand_command(cmd)
         try:
             steps = K.type_text(text)
         except K.KeyError_ as e:
-            raise ConfigError(f"commands.{b}: {e}")
+            raise ConfigError(f"{where}: {e}")
         events = sum(4 if shift else 2 for shift, _ in steps) + 2  # + Enter
         if events > P.MACRO_MAX_EVENTS:
             raise ConfigError(
-                f"commands.{b}: {text!r} is too long to store on one button "
+                f"{where}: {text!r} is too long to store on one button "
                 f"({events} key events, limit {P.MACRO_MAX_EVENTS}; ~31 plain characters, "
                 "fewer with capitals or symbols). Shorten it or use a script in your shell.")
         name = macro_name(b)
         if name in macros:
-            raise ConfigError(f"commands.{b} needs macro slot {name}, which a [macros] "
+            raise ConfigError(f"{where} needs macro slot {name}, which a [macros] "
                               "table already uses; rename that macro")
         macros[name] = {"events": [f"type {text}", "tap enter"]}
         buttons[b] = f"macro:{name}"
