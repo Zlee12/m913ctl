@@ -1,0 +1,40 @@
+# Maintainer: Zlee12 <Zlee12@users.noreply.github.com>
+#
+# AUR recipe: builds the tagged release tarball from GitHub. After tagging
+# v$pkgver, run ./update.sh here: it checks the tarball is exactly the tagged
+# tree, writes its sha256 below and regenerates .SRCINFO. Until then the
+# all-zero sum makes makepkg refuse the download.
+pkgname=m913ctl
+pkgver=0.4.0
+pkgrel=1
+pkgdesc="Configure a Redragon M913 gaming mouse's onboard buttons, macros, DPI and lighting"
+arch=('any')
+url="https://github.com/Zlee12/m913ctl"
+license=('GPL-3.0-or-later')
+depends=('python>=3.11')
+optdepends=('python-gobject: m913ctl gui'
+            'gtk4: m913ctl gui'
+            'libadwaita: m913ctl gui'
+            'python-cairo: m913ctl gui')
+makedepends=('python-build' 'python-installer' 'python-setuptools')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+
+build() {
+  cd "$pkgname-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  python -m unittest discover -s tests -t .
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 70-m913ctl.rules "$pkgdir/usr/lib/udev/rules.d/70-m913ctl.rules"
+  install -Dm644 m913ctl.desktop "$pkgdir/usr/share/applications/m913ctl.desktop"
+  install -Dm644 examples/config.toml "$pkgdir/usr/share/doc/$pkgname/config.toml"
+  install -Dm644 README.md PROTOCOL.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}

@@ -369,9 +369,11 @@ class Devices(Flow):
 
     def test_sudo_note(self):
         hw = FakeM913()
+        # (os.geteuid is patched for everything, so keep the backup out of the
+        # state dir, whose owner check would see "root" too)
         with fake_mouse(hw), mock.patch.object(cli.os, "geteuid", lambda: 0), \
                 mock.patch.dict(os.environ, {"SUDO_USER": "someone"}):
-            rc, out, err = run("backup")
+            rc, out, err = run("backup", "-o", str(Path(self.tmp.name, "b.json")))
         self.assertEqual(rc, 0, err)
         self.assertIn("running as root", err)
 

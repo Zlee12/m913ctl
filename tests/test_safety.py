@@ -408,9 +408,10 @@ class Packaging(unittest.TestCase):
 
     def test_versions_agree(self):
         import m913ctl
-        pkgver = next(ln.split("=")[1] for ln in (ROOT / "PKGBUILD").read_text().splitlines()
-                      if ln.startswith("pkgver="))
-        self.assertEqual(pkgver, m913ctl.__version__)
+        for pkgbuild in (ROOT / "PKGBUILD", ROOT / "packaging" / "aur" / "PKGBUILD"):
+            pkgver = next(ln.split("=")[1] for ln in pkgbuild.read_text().splitlines()
+                          if ln.startswith("pkgver="))
+            self.assertEqual(pkgver, m913ctl.__version__, pkgbuild)
         changelog = (ROOT / "CHANGELOG.md").read_text()
         self.assertIn(f"## {m913ctl.__version__}", changelog)
 
@@ -420,7 +421,16 @@ class Packaging(unittest.TestCase):
         self.assertIn("Version 3, 29 June 2007", text)
         pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
         self.assertEqual(pyproject["project"]["license"], "GPL-3.0-or-later")
-        self.assertIn("license=('GPL-3.0-or-later')", (ROOT / "PKGBUILD").read_text())
+        for pkgbuild in (ROOT / "PKGBUILD", ROOT / "packaging" / "aur" / "PKGBUILD"):
+            self.assertIn("license=('GPL-3.0-or-later')", pkgbuild.read_text())
+
+    def test_aur_recipe_is_verified(self):
+        text = (ROOT / "packaging" / "aur" / "PKGBUILD").read_text()
+        sums = [ln for ln in text.splitlines() if ln.startswith("sha256sums=")]
+        self.assertEqual(len(sums), 1)
+        self.assertNotIn("SKIP", sums[0])
+        self.assertRegex(sums[0], r"^sha256sums=\('[0-9a-f]{64}'\)$")
+        self.assertIn("archive/refs/tags/v$pkgver.tar.gz", text)
 
 
 if __name__ == "__main__":

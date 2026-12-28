@@ -1,4 +1,9 @@
-# Build from a checkout of this repo:  makepkg -si
+# Build and install from this checkout:  makepkg -si
+#
+# This packages the checkout as it is: source=() on purpose, so nothing is
+# downloaded and there is nothing to checksum. The AUR recipe in
+# packaging/aur/PKGBUILD builds a tagged release tarball instead, verified by
+# its sha256.
 pkgname=m913ctl
 pkgver=0.4.0
 pkgrel=1
@@ -11,7 +16,7 @@ optdepends=('python-gobject: m913ctl gui'
             'gtk4: m913ctl gui'
             'libadwaita: m913ctl gui'
             'python-cairo: m913ctl gui')
-makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+makedepends=('python-build' 'python-installer' 'python-setuptools')
 source=()
 
 build() {
@@ -30,5 +35,5 @@ package() {
   install -Dm644 70-m913ctl.rules "$pkgdir/usr/lib/udev/rules.d/70-m913ctl.rules"
   install -Dm644 m913ctl.desktop "$pkgdir/usr/share/applications/m913ctl.desktop"
   install -Dm644 examples/config.toml "$pkgdir/usr/share/doc/$pkgname/config.toml"
-  install -Dm644 README.md PROTOCOL.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 README.md PROTOCOL.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$pkgname/"
 }
