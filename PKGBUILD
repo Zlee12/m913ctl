@@ -5,7 +5,7 @@
 # packaging/aur/PKGBUILD builds a tagged release tarball instead, verified by
 # its sha256.
 pkgname=m913ctl
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc="Configure a Redragon M913 gaming mouse's onboard buttons, macros, DPI and lighting"
 arch=('any')

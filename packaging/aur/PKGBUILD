@@ -5,7 +5,7 @@
 # tree, writes its sha256 below and regenerates .SRCINFO. Until then the
 # all-zero sum makes makepkg refuse the download.
 pkgname=m913ctl
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc="Configure a Redragon M913 gaming mouse's onboard buttons, macros, DPI and lighting"
 arch=('any')

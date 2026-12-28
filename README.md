@@ -30,8 +30,9 @@ driver, no background process.
   side button can also type a shell command for you — that lives on the mouse
   too, so it needs nothing running and works on any desktop.
 - Cable or 2.4 GHz dongle.
-- Safe by default: it backs up before writing, only changes the fields you
-  set, and reads everything back to confirm. `restore` undoes a bad write.
+- Careful by default: it backs up before writing, only changes the fields you
+  set, refuses any value it can't check against the protocol notes, and reads
+  everything back to confirm. `restore` undoes a bad write.
 - Pure-Python core, standard library only, no root.
 
 <p align="center">
@@ -50,19 +51,86 @@ driver, no background process.
 Protocol notes are in [PROTOCOL.md](PROTOCOL.md), which also lists what
 [mouse_m908](https://github.com/dokutan/mouse_m908) gets wrong for this mouse.
 
-## Install (Arch)
+## Supported devices
+
+| | |
+|---|---|
+| Mouse | Redragon **M913**, and nothing else |
+| USB IDs | `25a7:fa08` cable, `25a7:fa07` 2.4 GHz dongle |
+| Sensors | PMW3335 (bcdDevice `1xxx`) and PMW3325 (`0xxx`), detected automatically |
+| Tested | a wired M913 with a PMW3335 (bcdDevice `1333`). The wireless dongle is **untested** |
+| System | Linux, Python 3.11 or newer; the udev rule needs systemd-logind or elogind |
+
+m913ctl only ever talks to a device with those IDs that has the M913's
+control interface; it refuses any other `/dev/hidraw` node. Other Redragon
+mice use different protocols and are not supported.
+
+## Install
+
+### Arch Linux
 
 ```sh
 git clone https://github.com/Zlee12/m913ctl && cd m913ctl
 makepkg -si
+```
+
+That builds the package from the checkout (running the tests) and installs
+it with the udev rule. Then re-plug the cable or dongle (or run
+`sudo udevadm control --reload && sudo udevadm trigger`). For the GTK window
+also install `python-gobject gtk4 libadwaita python-cairo` (pacman lists them
+as optional dependencies).
+
+### Any distribution (pipx or pip)
+
+```sh
+pipx install git+https://github.com/Zlee12/m913ctl
+# for the GTK window, let it see your distribution's GTK bindings:
+#   pipx install --system-site-packages git+https://github.com/Zlee12/m913ctl
+```
+
+Then install the udev rule (next section). The GTK window needs your
+distribution's PyGObject, GTK 4, libadwaita and pycairo packages.
+
+### Without installing
+
+From a checkout: `python -m m913ctl …`. You still need the udev rule.
+
+## udev rule (access without root)
+
+The rule gives the user logged in at the computer access to the M913, and
+only to it:
+
+```
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="25a7", ATTRS{idProduct}=="fa07|fa08", TAG+="uaccess"
+```
+
+`uaccess` grants an ACL to the user of the active local session only, so
+other users and SSH-only logins get nothing, and no file is made
+world-writable. The
+Arch package installs it to `/usr/lib/udev/rules.d/`. For any other install:
+
+```sh
+m913ctl udev-rule | sudo tee /etc/udev/rules.d/70-m913ctl.rules >/dev/null
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
-Re-plug the dongle or cable afterwards. The udev rule only gives the
-logged-in user access to `25a7:fa07` and `25a7:fa08`.
+then re-plug the mouse. `m913ctl list` should now show it, and
+`getfacl /dev/hidrawN` should list your user. Never run m913ctl with sudo
+instead: the GTK window refuses to start as root.
 
-To run it without installing: `python -m m913ctl …` from the checkout. You
-still need the udev rule, or root.
+## First steps
+
+```sh
+m913ctl list                     # find the mouse
+m913ctl backup -o factory.json   # keep this file: your mouse as it came
+m913ctl dump -o ~/.config/m913ctl/config.toml   # start from what it holds now
+$EDITOR ~/.config/m913ctl/config.toml
+m913ctl check                    # validate, no mouse needed
+m913ctl apply -n                 # show what would change
+m913ctl apply                    # back up, write, read back
+```
+
+Or open `m913ctl gui` / `m913ctl tui` and click through the same steps.
 
 ## Use
 
@@ -71,7 +139,7 @@ file.
 
 ```sh
 m913ctl tui                      # terminal UI
-m913ctl gui                      # GTK window (python-gobject, gtk4, libadwaita)
+m913ctl gui                      # GTK window
 m913ctl list                     # find the mouse
 m913ctl info                     # sensor, rate, DPI level, battery
 m913ctl dump -o mine.toml        # current active profile as a config
@@ -79,7 +147,8 @@ m913ctl check config.toml        # validate, no mouse needed
 m913ctl apply -n config.toml     # show what would change
 m913ctl apply config.toml        # back up, write, verify
 m913ctl restore ~/.local/state/m913ctl/backup-….json
-m913ctl actions | keys | presets | dpi-values
+m913ctl actions | keys | presets | dpi-values | udev-rule
+m913ctl --dry-run <command>      # never write to the mouse, whatever the command
 ```
 
 Writes go to the profile currently selected with the button on the mouse.
@@ -93,14 +162,17 @@ anything, as a timestamped JSON file under `~/.local/state/m913ctl/`:
 ~/.local/state/m913ctl/backup-20261106-130500.json
 ```
 
-A backup is a full dump of the memory m913ctl manages — every button, key
-action, macro, DPI level, report rate and the lighting — exactly as the mouse
-held it at that moment. You can also make one by hand at any time:
+A backup holds every field m913ctl manages — every button, key action,
+macro, DPI level, report rate and the lighting — exactly as the mouse held it
+at that moment. You can also make one by hand at any time:
 
 ```sh
 m913ctl backup                   # -> ~/.local/state/m913ctl/backup-<time>.json
 m913ctl backup -o original.json  # ...or wherever you want it
 ```
+
+Backups are checked before they are saved, written atomically and readable
+only by you (0600), carry a SHA-256 checksum, and are never overwritten.
 
 To put a saved state back on the mouse:
 
@@ -109,11 +181,13 @@ m913ctl restore ~/.local/state/m913ctl/backup-20261106-130500.json
 m913ctl restore -n original.json   # dry run: show what would change first
 ```
 
-The GTK app has a **Restore** button for the same thing, and saves a baseline
-backup automatically the first time it talks to the mouse.
-
-`restore` writes the backup's fields, then reads them back to confirm — the
-same safe path as `apply`.
+`restore` backs up the current state first, writes the backup's fields, then
+reads them back to confirm. It refuses a file whose checksum doesn't match, a
+backup from a mouse with the other sensor (its DPI codes mean something
+else), and one holding values m913ctl can't check against PROTOCOL.md; it
+lists the reasons, and `--force` restores the last two kinds anyway. The GTK
+app has a **Restore** button for the same thing, and saves a baseline backup
+automatically the first time it talks to the mouse.
 
 **Keep your very first backup.** Before you change anything, run `m913ctl
 backup -o factory.json` and store it somewhere safe. That file is your mouse's
@@ -149,10 +223,14 @@ delay = 15
 events = ["type Hello,", "tap space", "type world!", "delay 100", "tap enter"]
 ```
 
+Only what you list is written; everything else on the mouse stays as it is.
+
 Buttons: `left right middle fire button_1 … button_12`. Actions:
 `left right middle back forward none dpi_loop dpi_up dpi_down double_click
 triple_click fire:<times>:<speed> rate_switch led_toggle profile_switch
-key:<key> combo:<a>+<b> media:<name> macro:<name> raw:<3 bytes>`.
+key:<key> combo:<a>+<b> media:<name> macro:<name>`. `raw:<3 bytes>` takes
+only records PROTOCOL.md documents. `m913ctl actions` and `m913ctl keys` list
+everything.
 
 ### Typed commands
 
@@ -164,11 +242,12 @@ command for you:
 ```toml
 [commands]
 button_12 = "preset:system_update"   # types: sudo pacman -Syu <Enter>
-button_6  = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"
+button_6  = "systemctl suspend"
 ```
 
 Because it's just a stored macro, this works on GNOME, KDE, Hyprland, Sway,
 niri or X11 with nothing running. `m913ctl presets` lists the built-in ones.
+m913ctl itself never runs the command; the mouse only types it.
 
 **What to know about typed commands:**
 
@@ -196,37 +275,79 @@ Use `repeat = 3`, `"hold"` or `"until_key"` to repeat a macro. A macro holds
 up to **64 key events** (≈31 typed characters), and the mouse has **16 macro
 slots**. The checker refuses a macro that leaves a key held down. It also
 refuses a config that would leave no button doing left click, unless you pass
-`--force`.
+`--force`. Trailing spaces after `type` are dropped; use `tap space`.
+
+## What m913ctl refuses to send
+
+Before anything reaches the mouse, every packet is checked: only the requests
+m913ctl uses, a correct frame and checksum, and memory writes only inside one
+field that [PROTOCOL.md](PROTOCOL.md) documents. Every value a config
+produces is checked too: report rates, DPI codes for your sensor, LED modes,
+brightness levels and speeds, button records, key actions and macros. If a
+check fails, nothing is written. `--dry-run` (or `M913CTL_DRY_RUN=1`) blocks
+memory writes at the lowest level, for every command including the TUI and
+GUI.
+
+## Uninstall
+
+1. Optional: put the mouse back the way it came with `m913ctl restore
+   factory.json`. Its settings live on the mouse and stay there otherwise.
+2. Remove the program: `sudo pacman -R m913ctl` (Arch package) or
+   `pipx uninstall m913ctl`.
+3. If you installed the udev rule by hand:
+   `sudo rm /etc/udev/rules.d/70-m913ctl.rules && sudo udevadm control --reload`.
+4. Your config is in `~/.config/m913ctl/` and your backups in
+   `~/.local/state/m913ctl/`. Keep the backups if you might want to restore
+   later.
+
+## Troubleshooting
+
+| Message | What to do |
+|---|---|
+| `no permission to open /dev/hidrawN` | Install the udev rule and re-plug the mouse. `uaccess` only covers a local login session: it does nothing over SSH. Check with `getfacl /dev/hidrawN`. |
+| `no Redragon M913 found` | `lsusb \| grep 25a7` should show `fa07` or `fa08`. Try the cable. Other Redragon models are not supported. |
+| `the mouse didn't answer` | A wireless M913 sleeps after a while: move it or click, or plug in the cable. |
+| `verify FAILED` | Something didn't read back as written. Run `m913ctl restore` with the backup it printed, then report it with `--debug` output. |
+| `not restoring this backup` | The reasons are listed. `m913ctl restore -n FILE` shows the differences; `--force` restores anyway if you're sure the file is right for this mouse. |
+| `sensor unknown` | Pass `--sensor 3335` or `--sensor 3325` (see `m913ctl list`). |
+| `… is not a Redragon M913 control interface` | `-d/--device` only takes a node `m913ctl list` shows. |
+| `refusing to write` | A value isn't one the protocol notes document; the message says which. Please report it if you think it should be allowed. |
+| the GTK window doesn't start | Install PyGObject, GTK 4, libadwaita and pycairo; don't use sudo. |
+
+`m913ctl --debug …` prints every packet. It contains your settings (and the
+keys of any macro), nothing else from your computer.
 
 ## Not done yet
 
 - Writing to the inactive profiles. Switch profiles on the mouse and apply
   again.
 - Macro names. Slots are written without a name, which the mouse never shows.
-- Tested on one wired M913 (PMW3335, bcdDevice 1333): read, dump, LED,
-  macro and key writes confirmed on hardware. The wireless dongle is
-  untested. If something fails, run with `--debug`, which prints every
-  packet. `restore` puts a backup back.
+- The wireless dongle is untested. If something fails, run with `--debug`,
+  which prints every packet; `restore` puts a backup back.
 
-## Tests
+## Development
 
 ```sh
+python -m pip install --require-hashes -r requirements-dev.txt  # pinned test tools
 python -m unittest discover -s tests -t .
+ruff check . && mypy
 ```
 
-The tests cover checksums and field encodings. Wherever mouse_m908 is
-correct, they compare byte for byte against packets it produced
-(`tests/golden_harness/` builds it against a stub libusb that logs every
-packet). They also run apply, dump, backup and restore end to end against a
-simulated mouse. With `pyte` installed, the TUI is driven in a
-pseudo-terminal. The GTK tests need a display and run only with
-`M913_GUI_TESTS=1`.
+The tests need no mouse: `tests/fakehid.py` is a strict fake M913 that
+rejects any packet the real one wouldn't take. They check every encoder and
+decoder against PROTOCOL.md (and byte for byte against packets mouse_m908
+produced, where it is correct for this mouse, via `tests/golden_harness/`),
+run every command end to end, cut the cable after every possible write and
+restore, and fuzz the parsers with Hypothesis (`M913_FUZZ_EXAMPLES=5000` for a
+longer run). With `pyte` installed the TUI is driven in a pseudo-terminal. The
+GTK tests run with `M913_GUI_TESTS=1` and a display, e.g. under
+`gtk4-broadwayd :5` with `GDK_BACKEND=broadway BROADWAY_DISPLAY=:5`.
 
 ## Contributing
 
 Bug reports, test results from other M913 variants (especially the wireless
 dongle) and pull requests are welcome via the issue tracker. Please run the
-test suite before opening a PR.
+test suite before opening a PR. Security issues: see [SECURITY.md](SECURITY.md).
 
 ## Support
 

@@ -4,6 +4,49 @@ All notable changes to m913ctl are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## 0.5.0
+
+Safety and release hardening. The packets a valid config sends are the same
+as in 0.4.0, except that DPI levels are now written before their count (the
+order mouse_m908 uses).
+
+### Safety
+- Every packet is checked before it is sent: only the requests m913ctl uses,
+  a valid frame and checksum, and memory writes only inside one field that
+  PROTOCOL.md documents. Nothing can switch this off.
+- Every value a config produces is checked against PROTOCOL.md: report rate,
+  DPI codes for the sensor, LED mode, brightness and speed, button records,
+  key actions and macros. If anything fails, nothing is written.
+- `raw:` button actions only take records PROTOCOL.md documents. `dump` leaves
+  records it doesn't understand out (with a note), so applying a dump never
+  writes them back.
+- `--dry-run` / `-n` before any command (or `M913CTL_DRY_RUN=1`) refuses memory
+  writes at the transport, for the TUI and GUI too.
+- `-d/--device` only accepts a node `m913ctl list` recognises as an M913.
+
+### Backups and restore
+- Backups carry a SHA-256 checksum (format version 2; version 1 files still
+  restore), are checked before they are saved, written atomically, readable
+  only by you, and never overwritten (also with `backup -o`). Two backups in
+  the same second no longer replace each other.
+- `restore` accepts only the regions m913ctl saves, at their exact addresses.
+  It refuses a damaged or edited file, a backup from the other sensor and one
+  with values it can't check; `--force` overrides the last two. It backs up
+  the current state first and writes slots before the buttons that use them.
+- The GTK Restore button follows the same rules.
+
+### Other
+- The GTK window refuses to run as root.
+- Configs are saved atomically; a symlinked config stays a symlink.
+- Stricter config checks: booleans aren't numbers, DPI values neither sensor
+  can do are caught by `check`, `fire:N` without a speed and duplicate combo
+  keys are errors, macro names are ASCII.
+- New `m913ctl udev-rule` prints the udev rule for pip installs.
+- README rewritten for new users: supported devices, install, udev,
+  uninstall, troubleshooting.
+- Tests: protocol tables, a strict fake mouse, every command end to end,
+  interrupted writes, Hypothesis fuzzing; CI on GitHub Actions.
+
 ## 0.4.0
 
 - The GTK app now has a **Restore** button: roll the mouse back to any saved
