@@ -40,6 +40,8 @@ def spin(seconds=0.3, until=None):
 
 @unittest.skipUnless(RUN, "set M913_GUI_TESTS=1 with a display")
 class Window(unittest.TestCase):
+    n = 0
+
     @classmethod
     def setUpClass(cls):
         Adw.init()
@@ -51,7 +53,10 @@ class Window(unittest.TestCase):
         self.env.start()
         self.cfg = Path(self.tmp.name, "c.toml")
         self.cfg.write_text(EXAMPLE.read_text())
-        self.app = Adw.Application(application_id="io.github.m913ctl.test")
+        # a fresh id per test: with a D-Bus session bus (as on CI) the previous
+        # test's application object is still exported under the old one
+        Window.n += 1
+        self.app = Adw.Application(application_id=f"io.github.m913ctl.test{Window.n}")
         self.app.register(None)
         self.hw = FakeHardware()
         self.hw.mem[0x60:0xA0] = b"".join(P.field(1, 1, 0) for _ in range(16))
