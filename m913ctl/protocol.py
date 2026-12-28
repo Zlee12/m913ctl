@@ -76,6 +76,9 @@ def packet(cmd: int, addr: int = 0, data: bytes = b"", length=None) -> bytes:
     if len(data) > MAX_CHUNK:
         raise ValueError("at most 10 data bytes per packet")
     n = len(data) if length is None else length
+    # never let an address or length wrap into another field
+    if not 0 <= addr <= 0xFFFF or not 0 <= n <= MAX_CHUNK or not 0 <= cmd <= 0xFF:
+        raise ValueError(f"bad packet: cmd {cmd} addr {addr} len {n}")
     p = bytearray(PACKET_LEN)
     p[0] = REPORT_ID
     p[1] = cmd
@@ -107,6 +110,8 @@ def write_packets(addr: int, data: bytes, size: int = MAX_CHUNK):
 
 
 def read_packets(addr: int, length: int):
+    if length < 1:
+        raise ValueError("read of no bytes")
     out = []
     for off in range(0, length, MAX_CHUNK):
         out.append(packet(CMD_READ, addr + off, b"", min(MAX_CHUNK, length - off)))

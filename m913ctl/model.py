@@ -6,12 +6,14 @@ dict with the same shape the config file uses, so `dump` output can be fed
 straight back into `apply`.
 """
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 
 from . import dpi as dpimod
 from . import keys as K
 from . import protocol as P
+from . import safety
 
 
 @dataclass
@@ -39,7 +41,7 @@ SIMPLE = {
     "rate_switch": (0x07, 0x00, 0x00), "led_toggle": (0x08, 0x00, 0x00),
     "profile_switch": (0x09, 0x00, 0x00),
 }
-SIMPLE_NAMES = {}
+SIMPLE_NAMES: dict = {}
 for _n, _v in SIMPLE.items():
     SIMPLE_NAMES.setdefault(_v, _n)
 
@@ -80,11 +82,13 @@ def _parse_action(text: str):
     kind = kind.strip().lower()
     arg = arg.strip()
     if kind == "fire":
-        parts = arg.split(":")
-        try:
-            times, speed = (int(parts[0]), int(parts[1])) if len(parts) == 2 else (3, 20)
-        except ValueError:
-            raise ConfigError(f"fire needs fire:<times 0-3>:<speed 3-255>, got {text!r}")
+        if low == "fire":
+            times, speed = 3, 20
+        else:
+            m = re.fullmatch(r"\s*([0-9]{1,3})\s*:\s*([0-9]{1,3})\s*", arg)
+            if not m:
+                raise ConfigError(f"fire needs fire:<times 0-3>:<speed 3-255>, got {text!r}")
+            times, speed = int(m.group(1)), int(m.group(2))
         if not (0 <= times <= 3 and 3 <= speed <= 255):
             raise ConfigError(f"fire times must be 0-3 and speed 3-255, got {text!r}")
         return (0x04, speed, times)
@@ -98,11 +102,14 @@ def _parse_action(text: str):
         names = [n for n in arg.replace(" ", "").split("+") if n]
         if not names:
             raise ConfigError(f"empty combo in {text!r}")
-        mods, plain = [], []
+        mods: list = []
+        plain: list = []
         for n in names:
             t, code = K.lookup(n)
             if t == K.EV_MEDIA_DOWN:
                 raise ConfigError(f"media keys can't be part of a combo: {text!r}")
+            if (t, code) in mods + plain:
+                raise ConfigError(f"{n!r} is twice in {text!r}")
             (mods if t == K.EV_MOD_DOWN else plain).append((t, code))
         down = mods + plain
         ev = [(t, c, 0) for t, c in down]
@@ -122,6 +129,9 @@ def _parse_action(text: str):
             raise ConfigError(f"raw needs 3 hex bytes, e.g. raw:01 08 00, got {text!r}")
         if b[0] in (0x05, 0x06):
             raise ConfigError("raw key-slot/macro records are not allowed; use key:/combo:/macro:")
+        problem = safety.record_problem(*b)
+        if problem:
+            raise ConfigError(f"{text!r}: {problem}, so m913ctl won't write it")
         return tuple(b)
     raise ConfigError(f"unknown action {text!r} (see `m913ctl actions`)")
 
@@ -249,14 +259,22 @@ TOP_KEYS = {"report_rate", "dpi", "led", "buttons", "macros"}
 
 
 def _color(v, where):
-    if isinstance(v, str):
-        h = v.lstrip("#")
-        if len(h) == 6:
-            try:
-                return tuple(bytes.fromhex(h))
-            except ValueError:
-                pass
+    if isinstance(v, str) and re.fullmatch(r"#?[0-9A-Fa-f]{6}", v):
+        return tuple(bytes.fromhex(v.removeprefix("#")))
     raise ConfigError(f"{where}: colours are hex strings like \"ff8800\"")
+
+
+def _int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+# Any DPI either sensor can do (PMW3335: 100..16000 by 100; PMW3325's steps are
+# a subset). The exact table is checked against the sensor when encoding.
+def _dpi_ok(v):
+    return _int(v) and 100 <= v <= 16000 and v % 100 == 0
+
+
+MACRO_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def validate(cfg: dict) -> dict:
@@ -266,7 +284,7 @@ def validate(cfg: dict) -> dict:
         raise ConfigError(f"unknown top-level keys: {sorted(unknown)}")
     out = {}
     if "report_rate" in cfg:
-        if cfg["report_rate"] not in P.RATES:
+        if not _int(cfg["report_rate"]) or cfg["report_rate"] not in P.RATES:
             raise ConfigError(f"report_rate must be one of {sorted(P.RATES)}")
         out["report_rate"] = cfg["report_rate"]
 
@@ -280,12 +298,15 @@ def validate(cfg: dict) -> dict:
                 raise ConfigError(f"dpi.levels needs 1-{P.DPI_LEVELS} entries")
             levels = []
             for x in lv:
-                if isinstance(x, int) and not isinstance(x, bool):
+                if _int(x):
                     levels.append((x, x))
-                elif isinstance(x, list) and len(x) == 2 and all(isinstance(i, int) for i in x):
+                elif isinstance(x, list) and len(x) == 2 and all(_int(i) for i in x):
                     levels.append((x[0], x[1]))
                 else:
                     raise ConfigError("dpi.levels entries are 1600 or [1600, 800] (x, y)")
+                if not all(_dpi_ok(v) for v in levels[-1]):
+                    raise ConfigError(f"dpi.levels: {x} is not a DPI the M913 can do "
+                                      "(100-16000 in steps of 100; see `m913ctl dpi-values`)")
             out["dpi_levels"] = levels
         if "colors" in d:
             cl = d["colors"]
@@ -297,14 +318,15 @@ def validate(cfg: dict) -> dict:
         led = cfg["led"]
         if not isinstance(led, dict) or set(led) - {"mode", "color", "brightness", "speed"}:
             raise ConfigError("[led] takes mode, color, brightness, speed")
-        mode = P.LED_MODE_ALIASES.get(led.get("mode", "static"), led.get("mode", "static"))
+        mode = led.get("mode", "static")
+        mode = P.LED_MODE_ALIASES.get(mode, mode) if isinstance(mode, str) else None
         if mode not in P.LED_MODES:
             raise ConfigError(f"led.mode must be one of {list(P.LED_MODES)}")
         b = led.get("brightness", 10)
-        if not isinstance(b, int) or not 1 <= b <= 10:
+        if not _int(b) or not 1 <= b <= 10:
             raise ConfigError("led.brightness is 1-10")
         sp = led.get("speed", 3)
-        if not isinstance(sp, int) or not 1 <= sp <= 10:
+        if not _int(sp) or not 1 <= sp <= 10:
             raise ConfigError("led.speed is 1-10")
         out["led"] = {"mode": mode, "color": _color(led.get("color", "ff0000"), "led.color"),
                       "brightness": b, "speed": sp}
@@ -316,8 +338,8 @@ def validate(cfg: dict) -> dict:
         if len(cfg["macros"]) > P.N_MACROS:
             raise ConfigError(f"at most {P.N_MACROS} macros")
         for name, spec in cfg["macros"].items():
-            if not name or not all(c.isalnum() or c in "_-" for c in name):
-                raise ConfigError(f"macro name {name!r}: use letters, digits, _ and -")
+            if not MACRO_NAME.fullmatch(name):
+                raise ConfigError(f"macro name {name!r}: use 1-64 ASCII letters, digits, _ and -")
             macros[name] = parse_macro(name, spec)
     out["macros"] = macros
 
@@ -350,7 +372,6 @@ def encode(s: dict, sensor) -> list:
         if sensor is None:
             raise ConfigError("sensor unknown; pass --sensor 3325 or 3335 to set DPI")
         lv = s["dpi_levels"]
-        w.append(Write("dpi level count", P.ADDR_DPI_COUNT, P.field(len(lv))))
         data = b""
         for x, y in lv:
             try:
@@ -363,7 +384,11 @@ def encode(s: dict, sensor) -> list:
                                   "above or both at/below 5000")
             # the mouse takes the high-range flag from X only
             data += P.field(cx, cy, flag)
+        # levels first, then the count: the order mouse_m908 uses (see the
+        # golden capture), and an interrupted write never enables a level
+        # that hasn't been written yet
         w.append(Write("dpi levels", P.ADDR_DPI, data, 8))
+        w.append(Write("dpi level count", P.ADDR_DPI_COUNT, P.field(len(lv))))
     if "dpi_colors" in s:
         data = b"".join(P.field(*c) for c in s["dpi_colors"])
         w.append(Write("dpi colours", P.ADDR_DPI_COLOR, data, 8))
@@ -394,6 +419,10 @@ def encode(s: dict, sensor) -> list:
         else:
             rec = a
         w.append(Write(bname, P.ADDR_BUTTONS + 4 * i, P.field(*rec)))
+    try:
+        safety.check_writes(w, sensor)  # fail closed: nothing undocumented goes out
+    except safety.UnsafeWrite as e:
+        raise ConfigError(f"refusing to write: {e}") from None
     return w
 
 
@@ -453,10 +482,8 @@ def decode_macro(data):
     if data is None or len(data) < P.MACRO_HEADER:
         return None
     n = data[0x1F]
-    if n == 0 or n > 69 or data[0] > 30:
-        return None
-    end = P.MACRO_HEADER + 5 * n
-    if len(data) < end + 1:
+    if n > P.MACRO_MAX_EVENTS or safety.macro_problem(data, exact=False,
+                                                      max_events=P.MACRO_MAX_EVENTS):
         return None
     raw = [data[P.MACRO_HEADER + 5 * k:P.MACRO_HEADER + 5 * k + 5] for k in range(n)]
     delays = [(e[3] << 8) | e[4] for e in raw]
@@ -488,7 +515,8 @@ def decode(mem: Mem, sensor, macro_data: dict):
     f = mem.get(P.ADDR_DPI_COUNT, 2)
     if _ok(f) and 1 <= f[0] <= P.DPI_LEVELS:
         n = f[0]
-        levels, colors = [], []
+        levels: list | None = []
+        colors: list = []
         for i in range(n):
             lf = mem.get(P.ADDR_DPI + 4 * i, 4)
             x = y = None
@@ -503,37 +531,51 @@ def decode(mem: Mem, sensor, macro_data: dict):
                              "(unknown code or sensor)")
                 levels = None
                 break
+            assert levels is not None
             levels.append(x if x == y else [x, y])
             cf = mem.get(P.ADDR_DPI_COLOR + 4 * i, 4)
             colors.append(_hex(cf[:3]) if _ok(cf) else None)
-        cfg["dpi"] = {}
+        dpi: dict = {}
         if levels is not None:
-            cfg["dpi"]["levels"] = levels
+            dpi["levels"] = levels
         if all(colors) and len(colors) == n:
-            cfg["dpi"]["colors"] = colors
-        if not cfg["dpi"]:
-            del cfg["dpi"]
+            dpi["colors"] = colors
+        if dpi:
+            cfg["dpi"] = dpi
     led = mem.get(P.ADDR_LED, 10)
     if led and _ok(led[4:6]):
         mode = led[4]
         if mode in P.LED_MODE_NAMES:
-            out = {"mode": P.LED_MODE_NAMES[mode]}
+            out: dict = {"mode": P.LED_MODE_NAMES[mode]}
             if mode:
                 if _ok(led[0:4]):
                     out["color"] = _hex(led[:3])
                 if _ok(led[6:8]):
                     b = led[6]
                     out["brightness"] = min(range(10), key=lambda k: abs(P.BRIGHTNESS[k] - b)) + 1
+                    if b not in P.BRIGHTNESS:
+                        notes.append(f"led brightness byte {b} is between levels; "
+                                     f"shown as {out['brightness']}")
                 if mode in (2, 3) and _ok(led[8:10]):
-                    out["speed"] = led[8]
+                    if 1 <= led[8] <= 10:
+                        out["speed"] = led[8]
+                    else:
+                        notes.append(f"led speed {led[8]} is outside 1-10; not shown")
             cfg["led"] = out
-    buttons, macros = {}, {}
+    buttons: dict = {}
+    macros: dict = {}
     for i, bname in enumerate(P.BUTTONS):
         rec = mem.get(P.ADDR_BUTTONS + 4 * i, 4)
         if not _ok(rec):
             notes.append(f"{bname}: unreadable record {rec.hex(' ') if rec else '?'}")
             continue
         t, b1, b2 = rec[:3]
+        problem = safety.record_problem(t, b1, b2)
+        if problem:
+            # not something a config can express; leave the button out so an
+            # apply of this dump leaves it as it is
+            notes.append(f"{bname}: {problem}; left as it is")
+            continue
         if t == 0x05:
             a = decode_keyslot(mem.get(P.ADDR_KEYSLOT + P.KEYSLOT_SIZE * b1, P.KEYSLOT_SIZE)
                                if b1 < P.N_BUTTONS else None)
@@ -555,17 +597,13 @@ def decode(mem: Mem, sensor, macro_data: dict):
                 spec["repeat"] = "until_key"
             else:
                 spec["repeat"] = b2
-                if b2 == 0:
-                    notes.append(f"{bname}: macro repeat byte is 0 (meaning unknown)")
             spec["delay"] = delay
             macros[mname] = spec
             buttons[bname] = f"macro:{mname}"
         elif (t, b1, b2) in SIMPLE_NAMES:
             buttons[bname] = SIMPLE_NAMES[(t, b1, b2)]
-        elif t == 0x04:
+        else:  # 0x04, checked by record_problem above
             buttons[bname] = f"fire:{b2}:{b1}"
-        else:
-            buttons[bname] = f"raw:{t:02x} {b1:02x} {b2:02x}"
     if buttons:
         cfg["buttons"] = buttons
     if macros:
@@ -612,7 +650,8 @@ def to_toml(cfg: dict) -> str:
             key = kk if kk.replace("_", "").isalnum() else _tv(kk)
             lines.append(f"{key} = {_tv(vv)}")
     for name, spec in cfg.get("macros", {}).items():
-        lines += ["", f"[macros.{name}]"]
+        key = name if MACRO_NAME.fullmatch(name) else _tv(name)
+        lines += ["", f"[macros.{key}]"]
         for kk in ("repeat", "delay"):
             if kk in spec:
                 lines.append(f"{kk} = {_tv(spec[kk])}")

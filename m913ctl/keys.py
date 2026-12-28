@@ -107,7 +107,7 @@ def type_text(text: str):
     for ch in text:
         if ch.isascii() and ch.isalpha():
             steps.append((ch.isupper(), ch.lower()))
-        elif ch.isdigit():
+        elif ch in "0123456789":
             steps.append((False, ch))
         elif ch in PLAIN_PUNCT:
             steps.append((False, PLAIN_PUNCT[ch]))

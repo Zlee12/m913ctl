@@ -14,8 +14,13 @@ import select
 import time
 
 from . import protocol as P
+from . import safety
 
 _IOC_WRITE, _IOC_READ = 1, 2
+
+# Dry run: memory writes (command 0x07) are refused at the transport, so no
+# code path can change the mouse. `m913ctl --dry-run` or M913CTL_DRY_RUN=1.
+DRY_RUN = os.environ.get("M913CTL_DRY_RUN") == "1"
 
 
 def _hidiocsfeature(n):
@@ -28,6 +33,10 @@ class DeviceError(RuntimeError):
 
 class Timeout(DeviceError):
     pass
+
+
+class Refused(DeviceError):
+    """A packet the safety check (or dry run) did not let through."""
 
 
 def _read(path):
@@ -64,10 +73,11 @@ def find(sysfs="/sys/class/hidraw"):
         hid_id = next((ln.split("=", 1)[1] for ln in uevent.splitlines()
                        if ln.startswith("HID_ID=")), "")
         parts = hid_id.split(":")
-        if len(parts) != 3:
+        try:
+            vid, pid = int(parts[1], 16), int(parts[2], 16)
+        except (IndexError, ValueError):
             continue
-        vid, pid = int(parts[1], 16), int(parts[2], 16)
-        if vid != P.VID or pid not in P.PIDS:
+        if len(parts) != 3 or vid != P.VID or pid not in P.PIDS:
             continue
         desc = _read(os.path.join(dev, "report_descriptor")) or b""
         iface_dir = os.path.dirname(dev)          # .../1-2:1.1
@@ -76,11 +86,15 @@ def find(sysfs="/sys/class/hidraw"):
         bcd = _read(os.path.join(usb_dir, "bcdDevice"))
         if not _has_report_id_8(desc):
             continue
+        try:
+            bcd_v = int(bcd.strip(), 16) if bcd else None
+        except ValueError:
+            bcd_v = None
         out.append({
             "node": "/dev/" + os.path.basename(d),
             "pid": pid,
             "iface": iface,
-            "bcd": int(bcd.strip(), 16) if bcd else None,
+            "bcd": bcd_v,
         })
     out.sort(key=lambda x: (x["pid"] != P.PID_WIRED, x["iface"] != "1", x["node"]))
     return out
@@ -93,10 +107,11 @@ def sensor_from_bcd(bcd):
 class Mouse:
     """One open hidraw node. Use as a context manager."""
 
-    def __init__(self, node, timeout=1.0, log=None):
+    def __init__(self, node, timeout=1.0, log=None, dry_run=None):
         self.node = node
         self.timeout = timeout
         self.log = log
+        self.dry_run = DRY_RUN if dry_run is None else dry_run
         self.fd = None
         self.acks = None  # learnt on the first write: does the mouse answer writes?
 
@@ -128,6 +143,12 @@ class Mouse:
 
     # -- low level --
     def send(self, pkt: bytes):
+        try:
+            safety.check_packet(pkt)  # every packet, no exceptions
+        except safety.UnsafeWrite as e:
+            raise Refused(str(e)) from None
+        if self.dry_run and pkt[1] == P.CMD_WRITE:
+            raise Refused("dry run: refusing to write to the mouse")
         if self.log:
             self.log(">> " + pkt.hex(" "))
         buf = bytearray(pkt)
@@ -185,6 +206,8 @@ class Mouse:
 
     # -- EEPROM --
     def read(self, addr: int, length: int) -> bytes:
+        if length <= 0:
+            return b""
         out = bytearray()
         for pkt in P.read_packets(addr, length):
             a = (pkt[3] << 8) | pkt[4]
@@ -208,6 +231,15 @@ class Mouse:
         return bytes(out)
 
     def write(self, addr: int, data: bytes, chunk: int = P.MAX_CHUNK):
+        # the whole write must sit in one field before the first packet goes out
+        try:
+            safety.region_of(addr, len(data))
+        except safety.UnsafeWrite as e:
+            raise Refused(str(e)) from None
+        if self.dry_run:
+            raise Refused("dry run: refusing to write to the mouse")
+        if not 1 <= chunk <= P.MAX_CHUNK:
+            raise Refused(f"bad chunk size {chunk}")
         for a, d in P.chunks(addr, data, chunk):
             self._drain()
             self.send(P.packet(P.CMD_WRITE, a, d))

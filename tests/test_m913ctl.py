@@ -2,7 +2,6 @@ import contextlib
 import io
 import json
 import os
-import socket
 import tempfile
 import tomllib
 import unittest
@@ -15,6 +14,7 @@ from m913ctl import dpi as dpimod
 from m913ctl import model as M
 from m913ctl import ops as O
 from m913ctl import protocol as P
+from tests.fakehid import FakeM913, fake_mouse
 
 HERE = Path(__file__).parent
 EXAMPLE = HERE.parent / "examples" / "config.toml"
@@ -157,7 +157,7 @@ class Actions(unittest.TestCase):
     def test_simple(self):
         self.assertEqual(M.parse_action("back"), (1, 8, 0))
         self.assertEqual(M.parse_action("fire:2:50"), (4, 50, 2))
-        self.assertEqual(M.parse_action("raw:0b ad 00"), (0x0B, 0xAD, 0))
+        self.assertEqual(M.parse_action("raw:01 08 00"), (1, 8, 0))
 
     def test_combo_order(self):
         a = M.parse_action("combo:ctrl+shift+t")
@@ -175,7 +175,7 @@ class Actions(unittest.TestCase):
 
     def test_errors(self):
         for bad in ("key:nope", "fire:9:9", "raw:05 00 00", "media:a", "combo:a+play_pause",
-                    "launch_rockets"):
+                    "launch_rockets", "raw:0b ad 00", "raw:01 03 00", "fire:2", "combo:a+a"):
             with self.assertRaises(M.ConfigError, msg=bad):
                 M.parse_action(bad)
 
@@ -317,55 +317,8 @@ class HidDescriptor(unittest.TestCase):
             self.assertEqual(D.sensor_from_bcd(found[0]["bcd"]), 1)
 
 
-class FakeHardware:
-    """Answers feature reports the way the mouse does, over a socketpair."""
-
-    def __init__(self, ack_writes=True):
-        self.mem = bytearray(b"\xff" * 0x2000)
-        self.mem[0:0xA0] = bytes(0xA0)
-        self.ack = ack_writes
-        self.ours, self.theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        self.ours.setblocking(False)
-        self.sent = []
-
-    def ioctl(self, fd, req, buf):
-        p = bytes(buf)
-        self.sent.append(p)
-        assert len(p) == 17 and P.chk(p[:16]) == p[16]
-        cmd, addr, n = p[1], (p[3] << 8) | p[4], p[5]
-        resp = bytearray(p)
-        resp[0] = 0x09  # real M913 (cable) answers with input report 9
-        if cmd == P.CMD_WRITE:
-            self.mem[addr:addr + n] = p[6:6 + n]
-            if not self.ack:
-                return 0
-        elif cmd == P.CMD_READ:
-            resp[6:6 + n] = self.mem[addr:addr + n]
-        elif cmd == P.CMD_BATTERY:
-            resp[6] = 7
-        resp[16] = P.chk(resp[:16])
-        self.theirs.send(bytes(resp))
-        return 0
-
-
-@contextlib.contextmanager
-def fake_mouse(hw):
-    real_open = os.open
-
-    def fake_open(path, flags, *a, **kw):
-        if path == "/dev/hidraw9":
-            return os.dup(hw.ours.fileno())
-        return real_open(path, flags, *a, **kw)
-
-    dev = {"node": "/dev/hidraw9", "pid": P.PID_WIRELESS, "iface": "1", "bcd": 0x1000}
-    with mock.patch.object(D.os, "open", fake_open), \
-            mock.patch.object(D.fcntl, "ioctl", hw.ioctl), \
-            mock.patch.object(D, "find", lambda *a: [dev]):
-        try:
-            yield
-        finally:
-            hw.ours.close()
-            hw.theirs.close()
+# The fake mouse lives in tests/fakehid.py; these names are kept for test_gui.
+FakeHardware = FakeM913
 
 
 def run(*argv):
@@ -424,9 +377,10 @@ class EndToEnd(unittest.TestCase):
         hw = FakeHardware()
         hw.mem[0x60:0xA0] = b"".join(P.field(1, 1, 0) for _ in range(16))
         with fake_mouse(hw):
-            run("apply", "--yes", "--no-backup", self.cfg("[dpi]\nlevels=[800,1600,3200]"))
+            run("apply", "--yes", "--no-backup", self.cfg("[dpi]\nlevels=[400,1600,3200]"))
         writes = [p for p in hw.sent if p[1] == P.CMD_WRITE]
-        self.assertEqual([(p[4], p[5]) for p in writes], [(0x02, 2), (0x0C, 8), (0x14, 4)])
+        # levels first, then the count (mouse_m908's order, see the golden capture)
+        self.assertEqual([(p[4], p[5]) for p in writes], [(0x0C, 8), (0x14, 4), (0x02, 2)])
         self.assertEqual(hw.sent[0][:7], bytes([8, 2, 0, 0, 0, 1, 1]))   # driver open
         self.assertEqual(hw.sent[-1][:7], bytes([8, 2, 0, 0, 0, 1, 0]))  # driver close
 
@@ -495,13 +449,12 @@ class EndToEnd(unittest.TestCase):
     def test_timeout_message(self):
         hw = FakeHardware()
         hw.ioctl = lambda fd, req, buf: 0  # mouse asleep: nothing comes back
-        with fake_mouse(hw), mock.patch.object(D.Mouse, "__init__",
-                                               lambda s, n, timeout=1.0, log=None: (
-                                                   setattr(s, "node", n),
-                                                   setattr(s, "timeout", 0.05),
-                                                   setattr(s, "log", None),
-                                                   setattr(s, "fd", None),
-                                                   setattr(s, "acks", None))[0]):
+        init = D.Mouse.__init__
+
+        def quick(s, node, timeout=1.0, log=None, dry_run=None):
+            init(s, node, timeout=0.05, log=log, dry_run=dry_run)
+
+        with fake_mouse(hw), mock.patch.object(D.Mouse, "__init__", quick):
             rc, _, err = run("dump")
         self.assertNotEqual(rc, 0)
         self.assertIn("sleeps", err)
