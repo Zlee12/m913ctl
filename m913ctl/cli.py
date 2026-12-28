@@ -1,6 +1,7 @@
 """m913ctl command line."""
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -38,6 +39,11 @@ def sensor_of(args, dev=None):
 def open_mouse(args, dev):
     log = (lambda s: print(s, file=sys.stderr)) if args.debug else None
     return D.Mouse(dev["node"], log=log)
+
+
+def dry(args):
+    """True for `apply -n`, `restore -n` and the global `--dry-run`."""
+    return bool(getattr(args, "dry_run", False) or D.DRY_RUN)
 
 
 def show_plan(todo):
@@ -97,8 +103,7 @@ def cmd_dump(args):
     text = "# read from the M913's active profile by m913ctl " + __version__ + "\n"
     text += "".join(f"# note: {n}\n" for n in notes) + "\n" + M.to_toml(cfg)
     if args.output:
-        with open(args.output, "w") as f:
-            f.write(text)
+        O.write_file(args.output, text, overwrite=True)
         print(f"wrote {args.output}")
     else:
         sys.stdout.write(text)
@@ -119,7 +124,7 @@ def load_config(path):
         raw = O.load_raw(path)
     except O.OpsError as e:
         die(str(e))
-    if not raw and not __import__("os").path.exists(path):
+    if not raw and not os.path.exists(path):
         die(f"{path}: no such file (default config is {O.config_path()})")
     try:
         return O.settings_from_raw(raw)
@@ -164,7 +169,7 @@ def cmd_apply(args):
             if not args.force and not O.left_click_survives(m, [w for w, _ in todo]):
                 die("no button would be left click after this. "
                     "Re-run with --force if you mean it.")
-            if args.dry_run:
+            if dry(args):
                 print("dry run: nothing written")
                 return 0
             confirm(args, "Write these to the mouse?")
@@ -180,30 +185,43 @@ def cmd_apply(args):
                 die("some fields did not read back as written; "
                     "`m913ctl restore` puts the backup back")
             print("written and verified")
-    if commands and not args.dry_run:
+    if commands and not dry(args):
         print("command buttons type into the focused window — open a terminal first")
     return 0
 
 
 def cmd_restore(args):
     try:
-        regions = O.load_backup(args.backup)
+        backup = O.load_backup(args.backup)
     except O.OpsError as e:
         die(str(e))
-    dev, _ = pick(args)
-    writes = O.restore_writes(regions)
+    for n in backup.notes:
+        print(f"note: {n}")
+    dev, sensor = pick(args)
     with open_mouse(args, dev) as m:
-        todo = O.diff(m, writes)
+        todo, problems = O.restore_plan(m, backup, sensor)
+        for p in problems:
+            print(f"  problem: {p}", file=sys.stderr)
         if not todo:
             print("the mouse already matches the backup")
             return 0
         print(f"{len(todo)} block(s) differ from the backup")
-        if args.dry_run:
+        if dry(args):
             show_plan(todo)
+            print("dry run: nothing written")
             return 0
+        if problems and not args.force:
+            die("not restoring: the backup has values m913ctl can't vouch for (above). "
+                "--force restores it anyway")
         confirm(args, "Restore them?")
-        bad = O.write_and_verify(m, [w for w, _ in todo])
+        print("backing up the current settings first...")
+        changed, bad, pre = O.restore(m, backup, sensor, dev=dev, force=args.force, todo=todo)
+        if pre:
+            print(f"  {pre}")
     if bad:
+        for w, got in bad:
+            print(f"  verify FAILED {w.label} @{w.addr:#06x}: read {got.hex(' ')}",
+                  file=sys.stderr)
         die(f"{len(bad)} block(s) did not verify")
     print("restored and verified")
     return 0
@@ -221,7 +239,14 @@ def cmd_tui(args):
     return tui.run(args.config, device=args.device, sensor=O.sensor_id(args.sensor))
 
 
+def refuse_root(what):
+    if os.geteuid() == 0:
+        die(f"not starting the {what} as root. Install the udev rule (70-m913ctl.rules) so "
+            "your own user can reach the mouse, then run it without sudo.")
+
+
 def cmd_gui(args):
+    refuse_root("GTK window")
     try:
         from . import gui
     except ImportError as e:
@@ -289,6 +314,9 @@ def main(argv=None):
     ap.add_argument("--sensor", choices=sorted(dpimod.SENSOR_IDS),
                     help="override the sensor detected from bcdDevice")
     ap.add_argument("--debug", action="store_true", help="print every packet")
+    ap.add_argument("-n", "--dry-run", dest="global_dry_run", action="store_true",
+                    help="never write to the mouse (reads still happen); works with "
+                         "every command, including tui and gui")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("list", help="list connected M913 interfaces").set_defaults(fn=cmd_list)
@@ -312,8 +340,11 @@ def main(argv=None):
     p.set_defaults(fn=cmd_apply)
     p = sub.add_parser("restore", help="write a backup back to the mouse")
     p.add_argument("backup")
-    p.add_argument("-n", "--dry-run", action="store_true")
-    p.add_argument("-y", "--yes", action="store_true")
+    p.add_argument("-n", "--dry-run", action="store_true", help="show the differences only")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask")
+    p.add_argument("--force", action="store_true",
+                   help="restore even values m913ctl can't check (other sensor, "
+                        "undocumented records)")
     p.set_defaults(fn=cmd_restore)
     p = sub.add_parser("tui", help="terminal UI")
     p.add_argument("config", nargs="?", default=default_cfg)
@@ -329,6 +360,11 @@ def main(argv=None):
         fn=cmd_dpi_values)
 
     args = ap.parse_args(argv)
+    D.DRY_RUN = args.global_dry_run or os.environ.get("M913CTL_DRY_RUN") == "1"
+    if os.geteuid() == 0 and os.environ.get("SUDO_USER") and args.cmd in ("apply", "backup",
+                                                                          "restore"):
+        print(f"m913ctl: note: running as root, so backups go to {O.state_dir()}. "
+              "The udev rule lets your own user do this without sudo.", file=sys.stderr)
     try:
         return args.fn(args)
     except (D.DeviceError, O.OpsError) as e:
