@@ -20,7 +20,6 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 from . import device as D  # noqa: E402
 from . import dpi as dpimod  # noqa: E402
 from . import keys as K  # noqa: E402
-from . import model as M  # noqa: E402
 from . import ops as O  # noqa: E402
 from . import protocol as P  # noqa: E402
 from . import mousepic as MP  # noqa: E402
@@ -53,11 +52,12 @@ def combo(title, items, selected=0):
 
 
 def worker(fn, done):
-    """Run fn() off the UI thread, then done(result, error) on it."""
+    """Run fn() off the UI thread, then done(result, error) on it. Any error
+    reaches done(), so the window never stays busy after a failure."""
     def run():
         try:
             res, err = fn(), None
-        except (D.DeviceError, O.OpsError, M.ConfigError, OSError) as e:
+        except Exception as e:  # shown to the user, never swallowed
             res, err = None, e
         GLib.idle_add(lambda: (done(res, err), False)[1])
     threading.Thread(target=run, daemon=True).start()
@@ -1040,31 +1040,44 @@ class Window(Adw.ApplicationWindow):
 
     def confirm_restore(self, path, name):
         try:
-            regions = O.load_backup(path)
+            backup = O.load_backup(path)
         except O.OpsError as e:
             self.toast(str(e), 8)
             return
         if not self.need_mouse():
             return
+        problems = O.restore_check(backup, self.sensor)
+        if problems:
+            dlg = Adw.AlertDialog(
+                heading="Not restoring this backup",
+                body=f"{name}\n\n" + "\n".join(f"• {p}" for p in problems) +
+                     "\n\nm913ctl only writes values it can check. To restore it anyway, "
+                     f"use the command line: m913ctl restore --force {path}")
+            dlg.set_body_use_markup(False)
+            dlg.add_response("close", "Close")
+            dlg.present(self)
+            return
         dlg = Adw.AlertDialog(
             heading="Restore this backup to the mouse?",
             body=f"{name}\n\nThis overwrites the mouse's current buttons, macros, DPI "
-                 "and lighting with the saved state, then reads them back to confirm.")
+                 "and lighting with the saved state, then reads them back to confirm. "
+                 "The current state is backed up first.")
+        dlg.set_body_use_markup(False)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("restore", "Restore")
         dlg.set_response_appearance("restore", Adw.ResponseAppearance.DESTRUCTIVE)
-        dev = self.dev
+        dev, sensor = self.dev, self.sensor
 
         def go():
             with D.Mouse(dev["node"]) as m:
-                return O.restore(m, regions)
+                return O.restore(m, backup, sensor, dev=dev)
 
         def done(res, err):
             self.set_busy(False)
             if err:
                 self.toast(str(err), 8)
                 return
-            changed, bad = res
+            changed, bad, _pre = res
             if bad:
                 self.toast("Some blocks did not verify: "
                            + ", ".join(w.label for w, _ in bad), 0)
@@ -1176,6 +1189,10 @@ CSS = (".m913-swatch { min-width: 20px; min-height: 20px; padding: 0;"
 
 
 def run(path, device=None, sensor=None):
+    if os.geteuid() == 0:  # never as root: install the udev rule instead
+        print("m913ctl: not starting the GTK window as root; install the udev rule "
+              "(70-m913ctl.rules) and run it as your own user", file=sys.stderr)
+        return 1
     try:
         O.load_raw(path)
     except O.OpsError as e:
