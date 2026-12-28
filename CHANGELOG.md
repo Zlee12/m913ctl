@@ -37,6 +37,10 @@ order mouse_m908 uses).
 
 ### Other
 - The GTK window refuses to run as root.
+- The GTK window shows macro names as plain text: a name from a config file
+  was read as Pango markup, so it could show a clickable link.
+- A backup or config nested thousands of levels deep is refused with a normal
+  error instead of a Python traceback (RecursionError).
 - Configs are saved atomically; a symlinked config stays a symlink.
 - Stricter config checks: booleans aren't numbers, DPI values neither sensor
   can do are caught by `check`, `fire:N` without a speed and duplicate combo

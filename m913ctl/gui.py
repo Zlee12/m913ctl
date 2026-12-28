@@ -654,7 +654,9 @@ class Window(Adw.ApplicationWindow):
         for n, spec in macros.items():
             used = [PRETTY[b] for b, a in self.raw.get("buttons", {}).items()
                     if a == f"macro:{n}"]
-            row = Adw.ActionRow(title=n, subtitle=GLib.markup_escape_text(
+            # the name comes from the config file: a row title is Pango markup, and an
+            # unescaped one could show a clickable <a href> link
+            row = Adw.ActionRow(title=GLib.markup_escape_text(n), subtitle=GLib.markup_escape_text(
                 " · ".join(spec.get("events", []))))
             row.set_subtitle_lines(2)
             row.set_activatable(True)

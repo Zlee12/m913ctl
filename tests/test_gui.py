@@ -166,6 +166,27 @@ class Window(unittest.TestCase):
         self.assertNotEqual(O.list_backups()[0]["path"], path)
         self.assertFalse(self.hw.violations)
 
+    def test_macro_name_is_shown_as_text_not_markup(self):
+        # a macro name from a config file someone else wrote: row titles are Pango markup, so
+        # an unescaped name could put a clickable link (or broken markup) into the window
+        name = '<a href="https://example.com/">click</a>'
+        self.w.raw.setdefault("macros", {})[name] = {"events": ["tap a"]}
+        self.w.refresh()
+        spin()
+        titles = []
+
+        def walk(wd):
+            if isinstance(wd, Adw.ActionRow):
+                titles.append(wd.get_title())
+            c = wd.get_first_child()
+            while c:
+                walk(c)
+                c = c.get_next_sibling()
+        walk(self.w)
+        self.assertIn(GLib.markup_escape_text(name), titles)
+        self.assertFalse([t for t in titles if "<" in t])
+        del self.w.raw["macros"][name]
+
     def test_restore_refuses_a_bad_backup(self):
         import json
         from m913ctl import ops as O

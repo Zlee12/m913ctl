@@ -30,6 +30,17 @@ the bottom.
 - [ ] Review branch `owner/macro-slots` (bug 18): changes which macro slots
       `apply` writes, so it waits for a hardware check.
 - [ ] Test the wireless dongle.
+- [ ] Security review 2026-12-28 (bugs 24-27): two fixes merged; left for you:
+      - `setuptools==80.9.0` in `requirements-dev.txt` has two advisories
+        (CVE-2026-59890: sdist exclusions on macOS file systems; GHSA-xmj3-9gf7-h52w:
+        Windows-only egg install). Neither applies to the Linux CI build; bump to
+        84.1.0 or newer (with new hashes) at the next tool update.
+      - The udev rule gives the session user every hidraw node of the mouse or
+        dongle (25a7:fa07 / fa08), not only the control interface. It reaches no
+        other device. Narrowing it to one interface needs a second rule line and
+        a check on the cable and the dongle (their interface numbers).
+      - `main` has no branch protection and private vulnerability reporting is
+        off (both already listed above); SECURITY.md's fallback covers it until then.
 
 ## Done (0.5.0)
 
@@ -75,3 +86,7 @@ backup; medium = wrong result; low = crash or annoyance.
 | 21 | The mouse's answer checksum is not checked (0.4.0 design); checking it needs captures from the cable and the dongle first | `protocol.parse_response` | low | open (needs hardware) |
 | 22 | A real factory backup holding values outside the PROTOCOL.md tables (say, a brightness byte between levels) needs `restore --force`; the GUI then points to the command line | `safety.check_image` | low | open (needs a real backup to know) |
 | 23 | `namcap` not run (not available here) and CI has no Arch container job (couldn't pin an image digest from here) | packaging | low | open |
+| 24 | A macro name from the config was shown as Pango markup in the GTK window's Macros list (a name like `<a href=…>` became a clickable link) | `gui.build_macros` | low | fixed 0.5.0 |
+| 25 | A backup or config nested thousands of levels deep (under the 1 MiB limit) ended in a RecursionError traceback instead of a refusal | `ops.load_backup`, `ops.load_raw` | low | fixed 0.5.0 |
+| 26 | The GTK window and the TUI stop with a traceback at start when a config section has the wrong type (`macros = 5`, `[buttons] button_1 = 5`, `led = "x"`, `events = 5`, `report_rate = "x"`); the command line reports the same files properly. Nothing is sent to the mouse | `gui.build_*`, `edit.describe`, `tui` | low | open |
+| 27 | Error texts print some config keys as they are (`commands.<key>: …`), so a config from someone else can put terminal escape codes into an error line; most messages already use `{key!r}` | `scripts.split`, `model` | low | open |
