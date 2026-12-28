@@ -366,7 +366,9 @@ def validate(cfg: dict) -> dict:
 
 # --- encoding ----------------------------------------------------------------
 
-def encode(s: dict, sensor) -> list:
+def encode(s: dict, sensor, reserved=()) -> list:
+    """Settings -> [Write]. Macros get the lowest free slots, skipping
+    `reserved` (slots that buttons this config doesn't manage still use)."""
     w = []
     if "report_rate" in s:
         w.append(Write("report rate", P.ADDR_RATE, P.field(P.RATES[s["report_rate"]])))
@@ -406,7 +408,14 @@ def encode(s: dict, sensor) -> list:
             if mode in (2, 3):
                 w.append(Write("led speed", P.ADDR_LED_SPEED, P.field(led["speed"])))
 
-    slots = {name: i for i, name in enumerate(s.get("macros", {}))}
+    free = [i for i in range(P.N_MACROS) if i not in set(reserved)]
+    names = list(s.get("macros", {}))
+    if len(names) > len(free):
+        raise ConfigError(
+            f"{len(names)} macros, but only {len(free)} free slots: buttons this config "
+            f"doesn't manage use slot(s) {', '.join(str(i) for i in sorted(set(reserved)))}. "
+            "Add those buttons to the config or remove macros")
+    slots = dict(zip(names, free))
     for name, (_, events) in s.get("macros", {}).items():
         w.append(Write(f"macro {name} (slot {slots[name]})",
                        P.ADDR_MACRO + P.MACRO_SIZE * slots[name], macro_bytes(events)))

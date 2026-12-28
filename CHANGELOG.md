@@ -4,6 +4,12 @@ All notable changes to m913ctl are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and the project uses
 [semantic versioning](https://semver.org/).
 
+## Unreleased
+
+- `apply` no longer reuses a macro slot that a button the config doesn't
+  manage still plays; macros take the lowest free slots, and a config with
+  more macros than free slots is refused.
+
 ## 0.5.0
 
 Safety and release hardening. The packets a valid config sends are the same
