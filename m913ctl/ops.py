@@ -547,7 +547,10 @@ def restore_writes(regions):
         if data is not None:
             settings.append(M.Write(label, addr, data, chunk))
     for w in slots + settings:  # structure only; restore_check judges the values
-        safety.region_of(w.addr, len(w.data))
+        try:
+            safety.region_of(w.addr, len(w.data))
+        except safety.UnsafeWrite as e:
+            raise OpsError(f"not restoring: {e}") from None
     return slots + settings
 
 
