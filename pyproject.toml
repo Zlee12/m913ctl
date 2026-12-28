@@ -43,3 +43,11 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "W"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["m913ctl"]
+# gi (PyGObject) and cairo ship no type information
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true

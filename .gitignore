@@ -5,3 +5,6 @@ __pycache__/
 *.pkg.tar.*
 pkg/
 src/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/

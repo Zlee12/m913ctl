@@ -65,9 +65,9 @@ def chk(data) -> int:
     return (0x55 - sum(data)) & 0xFF
 
 
-def field(*data) -> bytes:
-    data = bytes(data)
-    return data + bytes([chk(data)])
+def field(*data: int) -> bytes:
+    b = bytes(data)
+    return b + bytes([chk(b)])
 
 
 def packet(cmd: int, addr: int = 0, data: bytes = b"", length=None) -> bytes:

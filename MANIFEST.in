@@ -1,0 +1,8 @@
+# What the source distribution carries besides the package: everything needed
+# to run the tests, install the udev rule and desktop file, and package it.
+include CHANGELOG.md PROTOCOL.md STATUS.md SECURITY.md
+include 70-m913ctl.rules m913ctl.desktop PKGBUILD requirements-dev.txt
+recursive-include examples *.toml
+recursive-include tests *.py *.log *.json *.c *.md
+recursive-include docs *.png
+recursive-include packaging *

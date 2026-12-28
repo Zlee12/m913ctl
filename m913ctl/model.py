@@ -510,7 +510,8 @@ def regions_for_decode():
 
 def decode(mem: Mem, sensor, macro_data: dict):
     """Memory -> (settings dict shaped like the config file, list of notes)."""
-    cfg, notes = {}, []
+    cfg: dict = {}
+    notes: list = []
     f = mem.get(P.ADDR_RATE, 2)
     if _ok(f) and f[0] in P.RATE_CODES:
         cfg["report_rate"] = P.RATE_CODES[f[0]]
