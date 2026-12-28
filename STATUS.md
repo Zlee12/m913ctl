@@ -30,11 +30,7 @@ the bottom.
 - [ ] Review branch `owner/macro-slots` (bug 18): changes which macro slots
       `apply` writes, so it waits for a hardware check.
 - [ ] Test the wireless dongle.
-- [ ] Security review 2026-12-28 (bugs 24-27): two fixes merged; left for you:
-      - `setuptools==80.9.0` in `requirements-dev.txt` has two advisories
-        (CVE-2026-59890: sdist exclusions on macOS file systems; GHSA-xmj3-9gf7-h52w:
-        Windows-only egg install). Neither applies to the Linux CI build; bump to
-        84.1.0 or newer (with new hashes) at the next tool update.
+- [ ] Security review 2026-12-28 (bugs 24-27): all four fixed and merged; left for you:
       - The udev rule gives the session user every hidraw node of the mouse or
         dongle (25a7:fa07 / fa08), not only the control interface. It reaches no
         other device. Narrowing it to one interface needs a second rule line and
@@ -43,6 +39,15 @@ the bottom.
         off (both already listed above); SECURITY.md's fallback covers it until then.
 
 ## Done (0.5.0)
+
+- [x] 2026-12-28: bugs 26-29 fixed (wrong-typed config sections refused by the TUI and
+      the GTK window; control characters from configs and backups shown escaped
+      everywhere; two crashes found on the way). `setuptools` in `requirements-dev.txt`
+      is 84.2.1 (was 80.9.0, CVE-2026-59890 and GHSA-xmj3-9gf7-h52w). The
+      `[build-system]` floor stays `setuptools>=77`: it is a minimum, not a pin, and
+      raising it would refuse distro builds (the AUR's `python -m build
+      --no-isolation`) on a system setuptools older than 84.1.0; neither advisory
+      touches a Linux build.
 
 - [x] Packet guard and value guard against PROTOCOL.md, fail closed.
 - [x] Verified, atomic, private, checksummed backups that are never
@@ -88,5 +93,7 @@ backup; medium = wrong result; low = crash or annoyance.
 | 23 | `namcap` not run (not available here) and CI has no Arch container job (couldn't pin an image digest from here) | packaging | low | open |
 | 24 | A macro name from the config was shown as Pango markup in the GTK window's Macros list (a name like `<a href=…>` became a clickable link) | `gui.build_macros` | low | fixed 0.5.0 |
 | 25 | A backup or config nested thousands of levels deep (under the 1 MiB limit) ended in a RecursionError traceback instead of a refusal | `ops.load_backup`, `ops.load_raw` | low | fixed 0.5.0 |
-| 26 | The GTK window and the TUI stop with a traceback at start when a config section has the wrong type (`macros = 5`, `[buttons] button_1 = 5`, `led = "x"`, `events = 5`, `report_rate = "x"`); the command line reports the same files properly. Nothing is sent to the mouse | `gui.build_*`, `edit.describe`, `tui` | low | open |
-| 27 | Error texts print some config keys as they are (`commands.<key>: …`), so a config from someone else can put terminal escape codes into an error line; most messages already use `{key!r}` | `scripts.split`, `model` | low | open |
+| 26 | The GTK window and the TUI stop with a traceback at start when a config section has the wrong type (`macros = 5`, `[buttons] button_1 = 5`, `led = "x"`, `events = 5`, `report_rate = "x"`); the command line reports the same files properly. Nothing is sent to the mouse | `gui.build_*`, `edit.describe`, `tui` | low | fixed 0.5.0 (`edit.shape_error`: both refuse at start, `m913ctl: <file>: <why>`, exit 1) |
+| 27 | Error texts print some config keys as they are (`commands.<key>: …`), so a config from someone else can put terminal escape codes into an error line; most messages already use `{key!r}` | `scripts.split`, `model` | low | fixed 0.5.0 (`safetext`: C0, DEL and C1 shown as `\x1b` … in the CLI's errors and notes, every TUI line, the GTK window's labels, rows, toasts, banner and dialogs; the keys are escaped where the messages are made too) |
+| 28 | "Read mouse" (TUI and GTK) raised IndexError when `[commands]` held a key that isn't `button_N` (`check` already reports such a key) | `edit.merge_from_mouse` | low | fixed 0.5.0 |
+| 29 | The TUI's Lighting page crashed on `color = "#ff8800"` (a form `check` accepts) in a terminal that shows the colour swatch, and the GTK window showed it as `##ff8800` with no dot; the GTK DPI page raised ValueError for a `report_rate` number the mouse can't do (`999`) | `tui.draw_led`, `gui.colour_row`, `gui.build_dpi` | low | fixed 0.5.0 |

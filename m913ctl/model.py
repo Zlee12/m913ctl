@@ -14,6 +14,7 @@ from . import dpi as dpimod
 from . import keys as K
 from . import protocol as P
 from . import safety
+from .safetext import safe_text
 
 
 @dataclass
@@ -140,11 +141,12 @@ def _parse_action(text: str):
 
 def parse_macro(name, spec):
     """[macros.<name>] table -> (repeat_byte, [(type, code, delay)])."""
+    where = f"macros.{safe_text(name)}"  # the name can come from a file or an editor
     if not isinstance(spec, dict):
-        raise ConfigError(f"macros.{name} must be a table")
+        raise ConfigError(f"{where} must be a table")
     unknown = set(spec) - {"repeat", "delay", "events"}
     if unknown:
-        raise ConfigError(f"macros.{name}: unknown keys {sorted(unknown)}")
+        raise ConfigError(f"{where}: unknown keys {sorted(unknown)}")
     repeat = spec.get("repeat", 1)
     if repeat == "hold":
         rb = REPEAT_HOLD
@@ -153,20 +155,20 @@ def parse_macro(name, spec):
     elif isinstance(repeat, int) and not isinstance(repeat, bool) and 1 <= repeat <= 253:
         rb = repeat
     else:
-        raise ConfigError(f'macros.{name}.repeat must be 1-253, "hold" or "until_key"')
+        raise ConfigError(f'{where}.repeat must be 1-253, "hold" or "until_key"')
     d = spec.get("delay", 20)
     if not isinstance(d, int) or isinstance(d, bool) or not (P.MACRO_MIN_DELAY <= d <= 0xFFFF):
-        raise ConfigError(f"macros.{name}.delay must be {P.MACRO_MIN_DELAY}-65535 ms")
+        raise ConfigError(f"{where}.delay must be {P.MACRO_MIN_DELAY}-65535 ms")
     lines = spec.get("events")
     if not isinstance(lines, list) or not lines:
-        raise ConfigError(f"macros.{name}.events must be a non-empty list of strings")
+        raise ConfigError(f"{where}.events must be a non-empty list of strings")
 
     events = []  # [type, code, delay]
     held = set()
 
     def add(t, code):
         if t == K.EV_MEDIA_DOWN or t == K.EV_MEDIA_UP:
-            raise ConfigError(f"macros.{name}: media keys are only supported as button actions")
+            raise ConfigError(f"{where}: media keys are only supported as button actions")
         events.append([t, code, d])
         key = (t & 0x0F | 0x80, code)
         if t & 0x80:
@@ -178,9 +180,9 @@ def parse_macro(name, spec):
         try:
             t, code = K.lookup(n)
         except K.KeyError_ as e:
-            raise ConfigError(f"macros.{name}: {e}")
+            raise ConfigError(f"{where}: {e}")
         if code > 0xFF:
-            raise ConfigError(f"macros.{name}: media keys are only supported as button actions")
+            raise ConfigError(f"{where}: media keys are only supported as button actions")
         if down:
             add(t, code)
         if up:
@@ -188,19 +190,19 @@ def parse_macro(name, spec):
 
     for raw in lines:
         if not isinstance(raw, str):
-            raise ConfigError(f"macros.{name}: events must be strings")
+            raise ConfigError(f"{where}: events must be strings")
         verb, _, rest = raw.strip().partition(" ")
         verb = verb.lower()
         rest = rest.strip()
         if verb == "delay":
             if not events:
-                raise ConfigError(f"macros.{name}: a macro can't start with a delay")
+                raise ConfigError(f"{where}: a macro can't start with a delay")
             try:
                 ms = int(rest)
             except ValueError:
-                raise ConfigError(f"macros.{name}: bad delay {raw!r}")
+                raise ConfigError(f"{where}: bad delay {raw!r}")
             if not (P.MACRO_MIN_DELAY <= ms <= 0xFFFF):
-                raise ConfigError(f"macros.{name}: delay must be {P.MACRO_MIN_DELAY}-65535 ms")
+                raise ConfigError(f"{where}: delay must be {P.MACRO_MIN_DELAY}-65535 ms")
             events[-1][2] = ms
         elif verb == "down":
             press(rest)
@@ -219,7 +221,7 @@ def parse_macro(name, spec):
             try:
                 steps = K.type_text(text)
             except K.KeyError_ as e:
-                raise ConfigError(f"macros.{name}: {e}")
+                raise ConfigError(f"{where}: {e}")
             for shift, k in steps:
                 if shift:
                     press("shift")
@@ -228,14 +230,14 @@ def parse_macro(name, spec):
                     press("shift", up=True, down=False)
         else:
             raise ConfigError(
-                f"macros.{name}: unknown event {raw!r} (down/up/tap/combo/type/delay)")
+                f"{where}: unknown event {raw!r} (down/up/tap/combo/type/delay)")
     if not events:
-        raise ConfigError(f"macros.{name}: no key events (an empty `type`?)")
+        raise ConfigError(f"{where}: no key events (an empty `type`?)")
     if held:
-        raise ConfigError(f"macros.{name}: keys left pressed at the end: "
+        raise ConfigError(f"{where}: keys left pressed at the end: "
                           + ", ".join(K.name_of(t, c) or hex(c) for t, c in sorted(held)))
     if len(events) > P.MACRO_MAX_EVENTS:
-        raise ConfigError(f"macros.{name}: {len(events)} events, at most {P.MACRO_MAX_EVENTS}")
+        raise ConfigError(f"{where}: {len(events)} events, at most {P.MACRO_MAX_EVENTS}")
     return rb, [tuple(e) for e in events]
 
 
@@ -356,7 +358,7 @@ def validate(cfg: dict) -> dict:
                 raise ConfigError(f"buttons.{bname} must be a string")
             a = parse_action(action)
             if isinstance(a, MacroRef) and a.name not in macros:
-                raise ConfigError(f"buttons.{bname}: no [macros.{a.name}] defined")
+                raise ConfigError(f"buttons.{bname}: no [macros.{safe_text(a.name)}] defined")
             if isinstance(a, KeySlot) and len(a.events) > P.KEYSLOT_MAX_EVENTS:
                 raise ConfigError(f"buttons.{bname}: more than {P.KEYSLOT_MAX_EVENTS} key events")
             buttons[bname] = a

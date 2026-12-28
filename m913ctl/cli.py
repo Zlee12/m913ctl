@@ -12,10 +12,12 @@ from . import model as M
 from . import ops as O
 from . import protocol as P
 from . import scripts as S
+from .safetext import safe_text
 
 
 def die(msg, code=1):
-    print(f"m913ctl: {msg}", file=sys.stderr)
+    # messages can quote a config or a backup: no control character reaches the terminal
+    print(f"m913ctl: {safe_text(msg)}", file=sys.stderr)
     sys.exit(code)
 
 
@@ -142,13 +144,13 @@ def cmd_check(args):
         writes = M.encode(s, sensor)
     except M.ConfigError as e:
         die(f"{args.config}: {e}")
-    print(f"{args.config}: OK, {len(writes)} field(s)")
+    print(f"{safe_text(args.config)}: OK, {len(writes)} field(s)")
     for w in writes:
         print(f"  {w.label:<28} @{w.addr:#06x}  {w.data.hex(' ')}")
     if commands:
         print("Typed into the focused window when the button is pressed:")
         for b, cmd in sorted(commands.items(), key=lambda x: int(x[0].split("_")[1])):
-            print(f"  {b:<10} {cmd}")
+            print(f"  {b:<10} {safe_text(cmd)}")
     return 0
 
 
@@ -196,12 +198,12 @@ def cmd_restore(args):
     except O.OpsError as e:
         die(str(e))
     for n in backup.notes:
-        print(f"note: {n}")
+        print(f"note: {safe_text(n)}")
     dev, sensor = pick(args)
     with open_mouse(args, dev) as m:
         todo, problems = O.restore_plan(m, backup, sensor)
         for p in problems:
-            print(f"  problem: {p}", file=sys.stderr)
+            print(f"  problem: {safe_text(p)}", file=sys.stderr)
         if not todo:
             print("the mouse already matches the backup")
             return 0

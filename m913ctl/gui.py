@@ -25,13 +25,26 @@ from . import protocol as P  # noqa: E402
 from . import mousepic as MP  # noqa: E402
 from . import scripts as S  # noqa: E402
 from .edit import (BUTTON_ORDER, COLORS, KINDS, SIMPLE_CHOICES, check, describe,  # noqa: E402
-                   merge_from_mouse, set_button)
+                   merge_from_mouse, refusal, set_button)
+from .safetext import safe_lines, safe_text  # noqa: E402
 
 APP_ID = "io.github.m913ctl"
 NOT_MANAGED = "not managed"
 PRETTY = {"left": "Left click", "right": "Right click", "middle": "Middle / wheel",
           "fire": "Fire button"}
 PRETTY.update({f"button_{i}": f"Side button {i}" for i in range(1, 13)})
+
+
+def plain(text):
+    """Text from the config or a backup, for a widget that shows plain text:
+    control characters (an ESC sequence, a newline) are shown escaped."""
+    return safe_text(text)
+
+
+def markup(text):
+    """The same for a widget that reads Pango markup (row titles and subtitles,
+    toasts, the banner): also escaped as markup, so `<a href=…>` stays text."""
+    return GLib.markup_escape_text(safe_text(text))
 
 
 def rgba(hexstr):
@@ -111,7 +124,7 @@ class MousePicture(Gtk.DrawingArea):
         if not b:
             return False
         kind, text = describe(self.win.raw, b)
-        tip.set_text(f"{PRETTY[b]}: {text}")
+        tip.set_text(f"{PRETTY[b]}: {plain(text)}")
         return True
 
     # -- drawing --
@@ -447,7 +460,7 @@ class Window(Adw.ApplicationWindow):
             self.dev = None
 
     def toast(self, text, timeout=4):
-        t = Adw.Toast(title=GLib.markup_escape_text(text))
+        t = Adw.Toast(title=markup(text))
         t.set_timeout(timeout)
         self.toasts.add_toast(t)
 
@@ -463,7 +476,7 @@ class Window(Adw.ApplicationWindow):
         self.loading = True
         try:
             err = check(self.raw, self.sensor)
-            self.banner.set_title(err or "")
+            self.banner.set_title(markup(err or ""))
             self.banner.set_revealed(bool(err))
             dirty = self.raw != self.saved
             self.set_title("M913" + (" •" if dirty else ""))
@@ -478,7 +491,7 @@ class Window(Adw.ApplicationWindow):
             else:
                 dev = "no mouse connected"
             shown = str(self.path).replace(os.path.expanduser("~"), "~", 1)
-            self.devbar.set_label(f"{dev}   ·   {shown}{'  (unsaved)' if dirty else ''}")
+            self.devbar.set_label(plain(f"{dev}   ·   {shown}{'  (unsaved)' if dirty else ''}"))
             if not rebuild:
                 return
             self.build_buttons()
@@ -515,10 +528,10 @@ class Window(Adw.ApplicationWindow):
                             "it is stored on the mouse as a typed macro.")
         for b in BUTTON_ORDER:
             kind, text = describe(self.raw, b)
-            row = Adw.ActionRow(title=PRETTY[b], subtitle=GLib.markup_escape_text(text))
+            row = Adw.ActionRow(title=PRETTY[b], subtitle=markup(text))
             row.set_activatable(True)
             row.set_subtitle_lines(1)
-            tag = Gtk.Label(label=kind if kind != "keep" else "")
+            tag = Gtk.Label(label=plain(kind) if kind != "keep" else "")
             tag.add_css_class("dim-label")
             if kind == "command":
                 tag.set_label("types")
@@ -559,7 +572,7 @@ class Window(Adw.ApplicationWindow):
             if kind == "media":
                 return [(m, m.replace("_", " ")) for m in K.MEDIA]
             if kind == "macro":
-                return [(n, n) for n in self.raw.get("macros", {})]
+                return [(n, plain(n)) for n in self.raw.get("macros", {})]
             if kind == "command":
                 return ([(f"preset:{n}", f"{n} — {d}") for n, (d, _) in S.PRESETS.items()]
                         + [("custom", "Custom command…")])
@@ -652,16 +665,16 @@ class Window(Adw.ApplicationWindow):
         if not macros:
             g.add(Adw.ActionRow(title="No macros yet", subtitle="Press + to make one"))
         for n, spec in macros.items():
-            used = [PRETTY[b] for b, a in self.raw.get("buttons", {}).items()
+            used = [PRETTY.get(b, b) for b, a in self.raw.get("buttons", {}).items()
                     if a == f"macro:{n}"]
             # the name comes from the config file: a row title is Pango markup, and an
             # unescaped one could show a clickable <a href> link
-            row = Adw.ActionRow(title=GLib.markup_escape_text(n), subtitle=GLib.markup_escape_text(
-                " · ".join(spec.get("events", []))))
+            row = Adw.ActionRow(title=markup(n),
+                                subtitle=markup(" · ".join(spec.get("events", []))))
             row.set_subtitle_lines(2)
             row.set_activatable(True)
             row.connect("activated", lambda _r, n=n: self.edit_macro(n))
-            lab = Gtk.Label(label=", ".join(used) or "unused")
+            lab = Gtk.Label(label=plain(", ".join(used) or "unused"))
             lab.add_css_class("dim-label")
             row.add_suffix(lab)
             rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER)
@@ -675,7 +688,7 @@ class Window(Adw.ApplicationWindow):
     def edit_macro(self, name):
         spec = self.raw.get("macros", {}).get(name, {"repeat": 1, "delay": 20,
                                                      "events": ["type hello"]})
-        dlg = Adw.AlertDialog(heading=f"Macro {name}" if name else "New macro")
+        dlg = Adw.AlertDialog(heading=plain(f"Macro {name}") if name else "New macro")
         grp = Adw.PreferencesGroup()
         name_row = Adw.EntryRow(title="Name (letters, digits, _ -)")
         if name is None:
@@ -777,7 +790,8 @@ class Window(Adw.ApplicationWindow):
     def colour_row(self, title, current, on_pick):
         """A row of preset colour dots plus a "Custom colour…" button.
         The dot matching the current colour gets a ring."""
-        row = Adw.ActionRow(title=title, subtitle=f"#{current}")
+        current = str(current).removeprefix("#").lower()   # "#FF8800" is a valid colour too
+        row = Adw.ActionRow(title=title, subtitle=markup(f"#{current}"))
         box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
         for hx in COLORS:
             sw = Gtk.Button(valign=Gtk.Align.CENTER)
@@ -830,8 +844,8 @@ class Window(Adw.ApplicationWindow):
     def build_dpi(self):
         g = self.regroup(self.dpi_page, "rate", "Report rate")
         rates = [NOT_MANAGED] + [f"{r} Hz" for r in sorted(P.RATES)]
-        cur = self.raw.get("report_rate")
-        rrow = combo("Polling rate", rates, rates.index(f"{cur} Hz") if cur else 0)
+        cur = f"{self.raw.get('report_rate')} Hz"   # one the mouse can't do shows as not managed
+        rrow = combo("Polling rate", rates, rates.index(cur) if cur in rates else 0)
         rrow.connect("notify::selected", lambda r, *_: self.set_rate(r.get_selected()))
         g.add(rrow)
 
@@ -855,7 +869,7 @@ class Window(Adw.ApplicationWindow):
             row = Adw.SpinRow.new_with_range(steps[0], steps[-1], 100)
             row.set_title(f"Level {i + 1}")
             if isinstance(lv, list):
-                row.set_subtitle(f"Y = {lv[1]}")
+                row.set_subtitle(markup(f"Y = {lv[1]}"))
             row.set_value(x)
             row.connect("notify::value", lambda r, *_, i=i: self.dpi_edit(
                 i, value=int(r.get_value())))
@@ -1003,9 +1017,9 @@ class Window(Adw.ApplicationWindow):
                                              "you read or apply."))
         for i, b in enumerate(reversed(backups)):  # newest first
             baseline = b is backups[0]
-            row = Adw.ActionRow(title="Baseline (first backup)" if baseline else b["when"],
-                                subtitle=b["name"] + ("  ·  closest to original" if baseline
-                                                      else ""))
+            row = Adw.ActionRow(title="Baseline (first backup)" if baseline else markup(b["when"]),
+                                subtitle=markup(b["name"] + ("  ·  closest to original"
+                                                             if baseline else "")))
             btn = Gtk.Button(label="Restore", valign=Gtk.Align.CENTER)
             btn.add_css_class("destructive-action" if baseline else "flat")
             btn.connect("clicked", lambda _b, p=b["path"], n=b["name"]:
@@ -1052,16 +1066,16 @@ class Window(Adw.ApplicationWindow):
         if problems:
             dlg = Adw.AlertDialog(
                 heading="Not restoring this backup",
-                body=f"{name}\n\n" + "\n".join(f"• {p}" for p in problems) +
+                body=f"{plain(name)}\n\n" + "\n".join(f"• {plain(p)}" for p in problems) +
                      "\n\nm913ctl only writes values it can check. To restore it anyway, "
-                     f"use the command line: m913ctl restore --force {path}")
+                     f"use the command line: m913ctl restore --force {plain(path)}")
             dlg.set_body_use_markup(False)
             dlg.add_response("close", "Close")
             dlg.present(self)
             return
         dlg = Adw.AlertDialog(
             heading="Restore this backup to the mouse?",
-            body=f"{name}\n\nThis overwrites the mouse's current buttons, macros, DPI "
+            body=f"{plain(name)}\n\nThis overwrites the mouse's current buttons, macros, DPI "
                  "and lighting with the saved state, then reads them back to confirm. "
                  "The current state is backed up first.")
         dlg.set_body_use_markup(False)
@@ -1118,7 +1132,7 @@ class Window(Adw.ApplicationWindow):
             if not left_ok:
                 body = "⚠ No button would be left click after this!\n\n" + body
             dlg = Adw.AlertDialog(heading=f"Write {len(todo)} change(s) to the mouse?",
-                                  body=body)
+                                  body=safe_lines(body))
             dlg.set_body_use_markup(False)
             dlg.add_response("cancel", "Cancel")
             dlg.add_response("write", "Write")
@@ -1196,9 +1210,13 @@ def run(path, device=None, sensor=None):
               "(70-m913ctl.rules) and run it as your own user", file=sys.stderr)
         return 1
     try:
-        O.load_raw(path)
+        raw = O.load_raw(path)
     except O.OpsError as e:
-        print(f"m913ctl: {e}", file=sys.stderr)
+        print(f"m913ctl: {safe_text(e)}", file=sys.stderr)
+        return 1
+    why = refusal(path, raw)
+    if why:  # a section of the wrong type: refused like `m913ctl check` refuses it
+        print(f"m913ctl: {why}", file=sys.stderr)
         return 1
     app = Adw.Application(application_id=APP_ID)
 

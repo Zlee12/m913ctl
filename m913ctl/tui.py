@@ -8,8 +8,10 @@ Standard library only (curses).
 import copy
 import curses
 import os
+import re
 import shlex
 import subprocess
+import sys
 import tempfile
 
 from . import device as D
@@ -20,7 +22,8 @@ from . import ops as O
 from . import protocol as P
 from . import scripts as S
 from .edit import (BUTTON_ORDER, COLORS, KINDS, SIMPLE_CHOICES, check, describe,  # noqa: F401
-                   macro_to_text, merge_from_mouse, set_button, text_to_macro)
+                   macro_to_text, merge_from_mouse, refusal, set_button, text_to_macro)
+from .safetext import safe_text
 
 TABS = ["Buttons", "Macros", "Lighting", "DPI & rate"]
 
@@ -65,10 +68,12 @@ class UI:
 
     # -- drawing --
     def put(self, y, x, text, attr=0):
+        """Every line the TUI draws goes through here: control characters from the
+        config (an ESC sequence in a key or a value) are shown escaped, never sent."""
         h, w = self.scr.getmaxyx()
         if 0 <= y < h and x < w:
             try:
-                self.scr.addnstr(y, x, text, max(0, w - x - 1), attr)
+                self.scr.addnstr(y, x, safe_text(text), max(0, w - x - 1), attr)
             except curses.error:
                 pass
 
@@ -165,8 +170,10 @@ class UI:
         self.sel[2] = min(self.sel[2], len(rows) - 1)
         self.draw_list(y + 1, h - y - 1, [f"{k:<12} {v}" for k, v in rows], self.sel[2])
         led = self.led()
-        if self.swatch_ok and led.get("color") and led.get("mode", "off") != "off":
-            r, g, b = (int(led["color"][i:i + 2], 16) for i in (0, 2, 4))
+        hexc = str(led.get("color", "")).removeprefix("#")
+        lit = led.get("mode", "off") != "off"
+        if self.swatch_ok and lit and re.fullmatch(r"[0-9A-Fa-f]{6}", hexc):  # "#ff8800" is valid
+            r, g, b = (int(hexc[i:i + 2], 16) for i in (0, 2, 4))
             try:
                 curses.init_color(15, r * 1000 // 255, g * 1000 // 255, b * 1000 // 255)
                 curses.init_pair(9, 15, 15)
@@ -675,8 +682,12 @@ class UI:
 def run(path, device=None, sensor=None):
     os.environ.setdefault("ESCDELAY", "25")
     try:
-        O.load_raw(path)
+        raw = O.load_raw(path)
     except O.OpsError as e:
-        print(f"m913ctl: {e}")
+        print(f"m913ctl: {safe_text(e)}", file=sys.stderr)
+        return 1
+    why = refusal(path, raw)
+    if why:  # a section of the wrong type: refused like `m913ctl check` refuses it
+        print(f"m913ctl: {why}", file=sys.stderr)
         return 1
     return curses.wrapper(lambda scr: UI(scr, path, device, sensor).run())
