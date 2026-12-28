@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Read the code, nothing else. No job needs a token with write access.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: tests, lint, build (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the pinned tools (hash-checked)
+        run: python -m pip install --require-hashes -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Type check
+        run: mypy
+      - name: Tests (fake mouse; no device is touched)
+        env:
+          M913_FUZZ_EXAMPLES: "500"
+        run: python -m unittest discover -s tests -t . -v
+      - name: Build sdist and wheel
+        run: python -m build --no-isolation --outdir dist .
+      - name: Run the tests from the sdist
+        run: |
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
+          cd "$RUNNER_TEMP/sdist" && python -m unittest discover -s tests -t .
+
+  gui:
+    name: GTK window tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install GTK 4, libadwaita and PyGObject
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gir1.2-gtk-4.0 gir1.2-adw-1 libgtk-4-bin python3-gi python3-gi-cairo python3-cairo
+      - name: GTK tests under the Broadway backend (no display needed)
+        run: |
+          gtk4-broadwayd :5 &
+          sleep 1
+          GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 M913_GUI_TESTS=1 \
+            /usr/bin/python3 -m unittest tests.test_gui -v
+
+  files:
+    name: shell scripts, desktop file, PKGBUILDs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install shellcheck and desktop-file-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck desktop-file-utils
+      - name: shellcheck
+        run: |
+          shellcheck packaging/aur/update.sh
+          # PKGBUILDs: variables are read by makepkg, which also runs them with errexit
+          shellcheck -s bash -e SC2034,SC2154,SC2164 PKGBUILD packaging/aur/PKGBUILD
+      - name: desktop-file-validate
+        run: desktop-file-validate m913ctl.desktop
