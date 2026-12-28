@@ -1,9 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=M913 Mouse
+GenericName=Mouse Settings
 Comment=Buttons, macros, lighting and DPI of the Redragon M913
+TryExec=m913ctl
 Exec=m913ctl gui
 Icon=input-mouse
 Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.m913ctl
 Categories=Settings;HardwareSettings;
 Keywords=mouse;redragon;m913;macro;dpi;

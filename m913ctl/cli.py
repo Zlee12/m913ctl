@@ -227,6 +227,19 @@ def cmd_restore(args):
     return 0
 
 
+# The same text as 70-m913ctl.rules (a test keeps them equal), for pip installs.
+UDEV_RULE = (
+    "# m913ctl: let the logged-in user talk to the Redragon M913 (and nothing else)\n"
+    "# 25a7:fa07 = 2.4 GHz dongle, 25a7:fa08 = cable\n"
+    'KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="25a7", '
+    'ATTRS{idProduct}=="fa07|fa08", TAG+="uaccess"\n')
+
+
+def cmd_udev_rule(args):
+    sys.stdout.write(UDEV_RULE)
+    return 0
+
+
 def cmd_presets(args):
     for name, (desc, cmd) in S.PRESETS.items():
         print(f"  preset:{name:<16} {desc:<28} {cmd}")
@@ -353,6 +366,8 @@ def main(argv=None):
     p.add_argument("config", nargs="?", default=default_cfg)
     p.set_defaults(fn=cmd_gui)
     sub.add_parser("presets", help="list command presets").set_defaults(fn=cmd_presets)
+    sub.add_parser("udev-rule", help="print the udev rule (for pip installs)").set_defaults(
+        fn=cmd_udev_rule)
     sub.add_parser("keys", help="list key names").set_defaults(fn=cmd_keys)
     sub.add_parser("actions", help="list button actions and macro syntax").set_defaults(
         fn=cmd_actions)
