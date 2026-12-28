@@ -274,6 +274,26 @@ class Backups(unittest.TestCase):
         with self.assertRaises(O.OpsError):
             O.load_raw(fifo)
 
+    def test_load_refuses_deeply_nested_files_cleanly(self):
+        # json and tomllib raise RecursionError (not their own error) on thousands of nested
+        # brackets; a file under the 1 MiB limit can hold them. It must be a plain refusal,
+        # for the command line (no traceback) and for the windows that catch OpsError.
+        deep = Path(self.tmp.name, "deep.json")
+        deep.write_text("[" * 100_000 + "]" * 100_000)
+        with self.assertRaisesRegex(O.OpsError, "not a backup"):
+            O.load_backup(str(deep))
+        for name, text in (("arrays.toml", "a = " + "[" * 100_000 + "]" * 100_000 + "\n"),
+                           ("tables.toml", "a = " + "{b=" * 50_000 + "1" + "}" * 50_000 + "\n")):
+            p = Path(self.tmp.name, name)
+            p.write_text(text)
+            with self.assertRaises(O.OpsError):   # RecursionError, or a newer tomllib's own limit
+                O.load_raw(str(p))
+        with mock.patch("sys.argv", ["m913ctl", "restore", "-n", str(deep)]), \
+                mock.patch.object(D, "find", return_value=[]), \
+                self.assertRaises(SystemExit) as e:
+            cli.main()
+        self.assertNotEqual(e.exception.code, 0)
+
     def test_state_dir_of_someone_else_is_refused(self):
         os.makedirs(O.state_dir())
         st = os.stat(O.state_dir())

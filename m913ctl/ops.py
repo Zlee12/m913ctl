@@ -148,6 +148,8 @@ def load_raw(path):
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise OpsError(f"{path}: {e}")
+    except RecursionError:  # thousands of nested [[[ or {a={a=: not a config
+        raise OpsError(f"{path}: nested too deeply to be an m913ctl config") from None
 
 
 def save_raw(path, raw: dict):
@@ -561,6 +563,8 @@ def load_backup(path) -> Backup:
         raise OpsError(f"{path}: no such file")
     except (UnicodeDecodeError, ValueError) as e:
         raise OpsError(f"{path}: not a backup ({e})")
+    except RecursionError:  # thousands of nested [[[: json gives up with this, not ValueError
+        raise OpsError(f"{path}: not a backup (nested too deeply)") from None
     try:
         return parse_backup(b)
     except OpsError as e:
