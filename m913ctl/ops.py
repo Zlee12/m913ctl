@@ -309,7 +309,7 @@ def parse_backup(b) -> Backup:
         return int(v, 16)
 
     sensor = b.get("sensor")
-    if sensor is not None and (isinstance(sensor, bool) or sensor not in dpimod.SENSORS):
+    if sensor is not None and (type(sensor) is not int or sensor not in dpimod.SENSORS):
         raise OpsError("backup field 'sensor' is malformed")
     return Backup(regions=sorted(regions), sensor=sensor, bcd=hexnum("bcd", 4),
                   pid=hexnum("pid", 4), version=version, notes=notes)

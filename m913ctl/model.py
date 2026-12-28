@@ -229,6 +229,8 @@ def parse_macro(name, spec):
         else:
             raise ConfigError(
                 f"macros.{name}: unknown event {raw!r} (down/up/tap/combo/type/delay)")
+    if not events:
+        raise ConfigError(f"macros.{name}: no key events (an empty `type`?)")
     if held:
         raise ConfigError(f"macros.{name}: keys left pressed at the end: "
                           + ", ".join(K.name_of(t, c) or hex(c) for t, c in sorted(held)))

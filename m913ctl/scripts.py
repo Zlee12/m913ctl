@@ -54,8 +54,14 @@ def split(raw: dict):
     raw.pop("hypr", None)  # from 0.2 (Hyprland binds); gone
     if not isinstance(cmds, dict):
         raise ConfigError("[commands] must be a table of button = \"shell command\"")
-    buttons = dict(raw.get("buttons", {}) or {})
-    macros = dict(raw.get("macros", {}) or {})
+    if not cmds:
+        return raw, {}
+    buttons, macros = raw.get("buttons", {}), raw.get("macros", {})
+    if not isinstance(buttons, dict):
+        raise ConfigError("[buttons] must be a table")
+    if not isinstance(macros, dict):
+        raise ConfigError("[macros.<name>] tables expected")
+    buttons, macros = dict(buttons), dict(macros)
     info = {}
     for b, cmd in cmds.items():
         if b not in COMMAND_BUTTONS:
